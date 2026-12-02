@@ -1,0 +1,210 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../app.js';
+import { runMigrations } from '../db/migrate.js';
+import { closePool, query } from '../db/pool.js';
+
+const hasDb = Boolean(process.env.DATABASE_URL);
+
+describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Tests', () => {
+  const app = createApp();
+  const agentA = request.agent(app);
+  const agentB = request.agent(app);
+
+  const emailA = `vitaltrack_test_a_${Date.now()}@example.com`;
+  const emailB = `vitaltrack_test_b_${Date.now()}@example.com`;
+  const password = 'StrongPassword123!';
+
+  beforeAll(async () => {
+    await runMigrations();
+  });
+
+  afterAll(async () => {
+    await query('DELETE FROM users WHERE email = ANY($1)', [[emailA, emailB]]);
+    await closePool();
+  });
+
+  it('registers User A, seeds defaults, logs out, and logs back in', async () => {
+    const reg = await agentA.post('/api/auth/register').send({
+      fullName: 'Test Athlete',
+      email: emailA,
+      password,
+      timezone: 'Asia/Kolkata',
+    });
+    expect(reg.status).toBe(201);
+    expect(reg.body.user.email).toBe(emailA.toLowerCase());
+    expect(reg.body.user.timezone).toBe('Asia/Kolkata');
+
+    const me1 = await agentA.get('/api/auth/me');
+    expect(me1.status).toBe(200);
+    expect(me1.body.user.fullName).toBe('Test Athlete');
+
+    await agentA.post('/api/auth/logout');
+    const meAfterLogout = await agentA.get('/api/auth/me');
+    expect(meAfterLogout.status).toBe(401);
+
+    const login = await agentA.post('/api/auth/login').send({
+      email: emailA,
+      password,
+    });
+    expect(login.status).toBe(200);
+    expect(login.body.user.email).toBe(emailA.toLowerCase());
+  });
+
+  it('enforces start dates, future-month restrictions, and leap-year day counts on Meal Check', async () => {
+    const feb2024 = await agentA.get('/api/tracking/meal/month?year=2024&month=2');
+    expect(feb2024.status).toBe(200);
+    expect(feb2024.body.daysInMonth).toBe(29);
+    expect(feb2024.body.columns.map((c: { name: string }) => c.name)).toEqual([
+      'Noon Meal',
+      'Night Meal',
+    ]);
+
+    const noonId = feb2024.body.columns[0].id;
+    const localToday: string = feb2024.body.localToday;
+    const startRes = await agentA.patch('/api/tracking/meal/settings').send({
+      startDate: '2024-02-15',
+    });
+    expect(startRes.status).toBe(200);
+
+    // Before start date must fail
+    const beforeStart = await agentA.put('/api/tracking/meal/record').send({
+      columnId: noonId,
+      recordDate: '2024-02-14',
+      completed: true,
+    });
+    expect(beforeStart.status).toBe(400);
+    expect(beforeStart.body.code).toBe('BEFORE_START_DATE');
+
+    // Future month must fail
+    const [ty, tm] = localToday.split('-').map(Number);
+    const nextMonthY = tm === 12 ? ty + 1 : ty;
+    const nextMonthM = tm === 12 ? 1 : tm + 1;
+    const futureDate = `${nextMonthY}-${String(nextMonthM).padStart(2, '0')}-01`;
+    const futureRes = await agentA.put('/api/tracking/meal/record').send({
+      columnId: noonId,
+      recordDate: futureDate,
+      completed: true,
+    });
+    expect(futureRes.status).toBe(400);
+    expect(futureRes.body.code).toBe('FUTURE_MONTH_RESTRICTED');
+
+    // Valid past date >= startDate succeeds
+    const validPast = await agentA.put('/api/tracking/meal/record').send({
+      columnId: noonId,
+      recordDate: '2024-02-16',
+      completed: true,
+    });
+    expect(validPast.status).toBe(200);
+
+    // Current date succeeds
+    const validToday = await agentA.put('/api/tracking/meal/record').send({
+      columnId: noonId,
+      recordDate: localToday,
+      completed: true,
+    });
+    expect(validToday.status).toBe(200);
+  });
+
+  it('supports Protein custom columns, rename, and archive preserving historical records', async () => {
+    const initial = await agentA.get('/api/tracking/protein/month?year=2026&month=12');
+    expect(initial.body.columns).toHaveLength(0);
+
+    await agentA.patch('/api/tracking/protein/settings').send({
+      startDate: '2026-01-01',
+    });
+
+    const addRes = await agentA.post('/api/tracking/protein/columns').send({
+      name: 'Soya Bean',
+      color: '#10b981',
+      reminderTime: '13:00',
+      notificationEnabled: true,
+    });
+    expect(addRes.status).toBe(201);
+    const colId = addRes.body.column.id;
+
+    // Mark a record in Jan 2026
+    await agentA.put('/api/tracking/protein/record').send({
+      columnId: colId,
+      recordDate: '2026-01-10',
+      completed: true,
+    });
+
+    // Rename & Archive
+    const renameRes = await agentA.patch(`/api/tracking/columns/${colId}`).send({
+      name: 'Roasted Soya Bean',
+      isArchived: true,
+    });
+    expect(renameRes.status).toBe(200);
+    expect(renameRes.body.column.name).toBe('Roasted Soya Bean');
+    expect(renameRes.body.column.isArchived).toBe(true);
+
+    // Jan 2026 still includes archived column because it has a record there
+    const jan2026 = await agentA.get('/api/tracking/protein/month?year=2026&month=1');
+    expect(jan2026.body.columns).toHaveLength(1);
+    expect(jan2026.body.columns[0].name).toBe('Roasted Soya Bean');
+    expect(jan2026.body.records['2026-01-10'][colId]).toBe(true);
+
+    // Feb 2026 has 0 active columns because archived columns don't carry forward
+    const feb2026 = await agentA.get('/api/tracking/protein/month?year=2026&month=2');
+    expect(feb2026.body.columns).toHaveLength(0);
+  });
+
+  it('handles Exercise defaults and No Exercise mutual exclusion', async () => {
+    await agentA.patch('/api/tracking/exercise/settings').send({
+      startDate: '2026-01-01',
+    });
+    const exMonth = await agentA.get('/api/tracking/exercise/month?year=2026&month=11');
+    expect(exMonth.body.columns.map((c: { name: string }) => c.name)).toEqual([
+      'Upper Body',
+      'Leg',
+      'Belly',
+    ]);
+    const upperId = exMonth.body.columns[0].id;
+
+    await agentA.put('/api/tracking/exercise/record').send({
+      columnId: upperId,
+      recordDate: '2026-11-10',
+      completed: true,
+    });
+
+    // Marking No Exercise clears exercise completions for that date
+    await agentA.put('/api/tracking/exercise/day-status').send({
+      recordDate: '2026-11-10',
+      noExercise: true,
+    });
+
+    const updated = await agentA.get('/api/tracking/exercise/month?year=2026&month=11');
+    expect(updated.body.dayStatuses['2026-11-10'].noExercise).toBe(true);
+    expect(updated.body.records['2026-11-10'][upperId]).toBe(false);
+  });
+
+  it('isolates data strictly between users and exports JSON/CSV', async () => {
+    const regB = await agentB.post('/api/auth/register').send({
+      fullName: 'User Beta',
+      email: emailB,
+      password,
+    });
+    expect(regB.status).toBe(201);
+
+    const aMonth = await agentA.get('/api/tracking/meal/month?year=2024&month=2');
+    const colA = aMonth.body.columns[0].id;
+
+    // User B cannot modify User A's column
+    const hijack = await agentB.patch(`/api/tracking/columns/${colA}`).send({
+      name: 'Hacked',
+    });
+    expect(hijack.status).toBe(404);
+
+    // Dashboard & Exports work for User A
+    const dash = await agentA.get('/api/dashboard');
+    expect(dash.status).toBe(200);
+    expect(dash.body.categories.meal.todayCompleted).toBeGreaterThanOrEqual(1);
+
+    const exportJson = await agentA.get('/api/settings/export?format=json');
+    expect(exportJson.status).toBe(200);
+    const exportCsv = await agentA.get('/api/settings/export?format=csv');
+    expect(exportCsv.status).toBe(200);
+    expect(exportCsv.text).toContain('category,record_date,column_name,completed');
+  }, 20000);
+});

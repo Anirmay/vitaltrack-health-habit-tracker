@@ -170,6 +170,7 @@ async function runE2E() {
     await mobileNav.getByRole('link', { name: 'Settings' }).click();
     await page.waitForURL('**/settings');
     await expect(page.getByText('Notification Management')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download Android APK' })).toBeVisible();
 
     // Test Light/Dark Theme Toggle
     await page.getByRole('button', { name: 'light', exact: true }).click();

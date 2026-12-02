@@ -8,6 +8,7 @@ import {
   isVapidConfigured,
   sendPushToUser,
 } from '../services/notificationService.js';
+import { isFcmConfigured, sendFcmToUser } from '../services/fcmService.js';
 
 export const notificationsRouter = Router();
 
@@ -18,6 +19,10 @@ notificationsRouter.get('/status', async (req, res, next) => {
     const userId = req.user!.id;
     const subRes = await query<{ count: number }>(
       'SELECT COUNT(*)::int AS count FROM push_subscriptions WHERE user_id = $1',
+      [userId],
+    );
+    const fcmRes = await query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM fcm_tokens WHERE user_id = $1',
       [userId],
     );
 
@@ -42,6 +47,8 @@ notificationsRouter.get('/status', async (req, res, next) => {
       vapidConfigured: isVapidConfigured(),
       vapidPublicKey: env.vapidPublicKey || null,
       subscriptionCount: subRes.rows[0].count,
+      fcmConfigured: isFcmConfigured(),
+      fcmDeviceCount: fcmRes.rows[0].count,
       globalEnabled: req.user!.notificationsEnabled,
       recentDeliveries: historyRes.rows.map((h) => ({
         id: h.id,
@@ -116,32 +123,84 @@ notificationsRouter.delete('/subscribe', async (req, res, next) => {
   }
 });
 
+notificationsRouter.post('/fcm/register', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        token: z.string().min(10).max(512),
+        platform: z.enum(['android', 'ios']).optional(),
+        deviceName: z.string().max(120).optional(),
+      })
+      .parse(req.body);
+
+    await query(
+      `INSERT INTO fcm_tokens (user_id, token, platform, device_name, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (token) DO UPDATE
+         SET user_id = EXCLUDED.user_id,
+             platform = EXCLUDED.platform,
+             device_name = EXCLUDED.device_name,
+             updated_at = NOW()`,
+      [req.user!.id, body.token, body.platform || 'android', body.deviceName || null],
+    );
+
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+notificationsRouter.delete('/fcm/register', async (req, res, next) => {
+  try {
+    const body = z.object({ token: z.string().optional() }).parse(req.body || {});
+    if (body.token) {
+      await query('DELETE FROM fcm_tokens WHERE user_id = $1 AND token = $2', [
+        req.user!.id,
+        body.token,
+      ]);
+    } else {
+      await query('DELETE FROM fcm_tokens WHERE user_id = $1', [req.user!.id]);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 notificationsRouter.post('/test', async (req, res, next) => {
   try {
-    if (!isVapidConfigured()) {
+    const vapidReady = isVapidConfigured();
+    const fcmReady = isFcmConfigured();
+    if (!vapidReady && !fcmReady) {
       throw new AppError(
-        'Web Push VAPID keys are not configured on the server.',
+        'Neither Web Push VAPID keys nor Firebase Cloud Messaging are configured on the server.',
         501,
-        'VAPID_NOT_CONFIGURED',
+        'PUSH_NOT_CONFIGURED',
       );
     }
 
-    const result = await sendPushToUser(req.user!.id, {
+    const payload = {
       title: 'VitalTrack Test Reminder',
       body: 'Push notifications are active! You will receive reminders here at your scheduled times.',
       url: '/',
       tag: 'vitaltrack-test',
-    });
+    };
 
-    if (result.sent === 0) {
+    const [webRes, fcmRes] = await Promise.all([
+      vapidReady ? sendPushToUser(req.user!.id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
+      fcmReady ? sendFcmToUser(req.user!.id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
+    ]);
+
+    const totalSent = webRes.sent + fcmRes.sent;
+    if (totalSent === 0) {
       throw new AppError(
-        'No active push subscription found for your browser/device. Enable push notifications first.',
+        'No active push subscription or Android FCM token found for your account. Enable push notifications first.',
         400,
         'NO_SUBSCRIPTION',
       );
     }
 
-    res.json({ ok: true, sent: result.sent });
+    res.json({ ok: true, sent: totalSent, webSent: webRes.sent, fcmSent: fcmRes.sent });
   } catch (err) {
     next(err);
   }

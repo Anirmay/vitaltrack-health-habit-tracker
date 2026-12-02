@@ -1,5 +1,7 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { isNativeCapacitor } from './utils/api';
+import { registerNativePushNotifications } from './utils/push';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -40,6 +42,21 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function NativePushSync() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (user && isNativeCapacitor()) {
+      registerNativePushNotifications((path) => navigate(path)).catch(() => {
+        // Ignore if google-services.json isn't configured yet or permission denied
+      });
+    }
+  }, [user, navigate]);
+
+  return null;
+}
+
 export function App() {
   return (
     <ThemeProvider>
@@ -47,6 +64,7 @@ export function App() {
         <AuthProvider>
           <ClockProvider>
             <BrowserRouter>
+              <NativePushSync />
               <Routes>
                 <Route
                   path="/login"

@@ -11,8 +11,10 @@ import {
   PanelLeftOpen,
   Download,
   Sparkles,
+  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { buildApiUrl, isNativeCapacitor } from '../../utils/api';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -106,6 +108,17 @@ export function Sidebar({
             <Download className="h-4 w-4 shrink-0" />
             {!collapsed && <span>Install App</span>}
           </button>
+        )}
+
+        {!isNativeCapacitor() && (
+          <a
+            href={buildApiUrl('/api/downloads/android-apk')}
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-200 px-3 py-2 text-xs font-medium transition-colors"
+            title="Download Android APK"
+          >
+            <Smartphone className="h-4 w-4 shrink-0 text-emerald-500" />
+            {!collapsed && <span>Android APK</span>}
+          </a>
         )}
 
         {user && (

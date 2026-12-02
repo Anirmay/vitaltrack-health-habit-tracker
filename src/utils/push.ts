@@ -1,4 +1,5 @@
-import { apiRequest } from './api';
+import { PushNotifications } from '@capacitor/push-notifications';
+import { apiRequest, isNativeCapacitor } from './api';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -12,6 +13,7 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 export function isPushSupported(): boolean {
+  if (isNativeCapacitor()) return true;
   return (
     typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
@@ -20,7 +22,75 @@ export function isPushSupported(): boolean {
   );
 }
 
-export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubscription> {
+let nativeListenersRegistered = false;
+
+export async function registerNativePushNotifications(
+  onNavigate?: (path: string) => void,
+): Promise<string | null> {
+  if (!isNativeCapacitor()) return null;
+
+  try {
+    await PushNotifications.createChannel({
+      id: 'vitaltrack_reminders',
+      name: 'Habit & Meal Reminders',
+      description: 'Daily reminders for meals, protein intake, and exercise',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Channel creation only applies on Android 8+
+  }
+
+  let perm = await PushNotifications.checkPermissions();
+  if (perm.receive === 'prompt') {
+    perm = await PushNotifications.requestPermissions();
+  }
+  if (perm.receive !== 'granted') {
+    throw new Error('Android notification permission was denied.');
+  }
+
+  return await new Promise<string>((resolve, reject) => {
+    if (!nativeListenersRegistered) {
+      nativeListenersRegistered = true;
+
+      PushNotifications.addListener('registration', async (token) => {
+        try {
+          await apiRequest('/api/notifications/fcm/register', {
+            method: 'POST',
+            body: JSON.stringify({
+              token: token.value,
+              platform: 'android',
+              deviceName: navigator.userAgent.slice(0, 100),
+            }),
+          });
+          resolve(token.value);
+        } catch (err) {
+          reject(err);
+        }
+      });
+
+      PushNotifications.addListener('registrationError', (err) => {
+        reject(new Error(err.error || 'FCM registration failed.'));
+      });
+
+      PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+        const url = action.notification.data?.url;
+        if (typeof url === 'string' && url.startsWith('/') && onNavigate) {
+          onNavigate(url);
+        }
+      });
+    }
+
+    PushNotifications.register().catch(reject);
+  });
+}
+
+export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubscription | string | null> {
+  if (isNativeCapacitor()) {
+    return registerNativePushNotifications();
+  }
+
   if (!isPushSupported()) {
     throw new Error('Push notifications are not supported in this browser.');
   }
@@ -57,6 +127,14 @@ export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubsc
 }
 
 export async function unsubscribeFromPush(): Promise<void> {
+  if (isNativeCapacitor()) {
+    await apiRequest('/api/notifications/fcm/register', {
+      method: 'DELETE',
+      body: JSON.stringify({}),
+    });
+    return;
+  }
+
   if (!isPushSupported()) return;
   const registration = await navigator.serviceWorker.ready;
   const subscription = await registration.pushManager.getSubscription();

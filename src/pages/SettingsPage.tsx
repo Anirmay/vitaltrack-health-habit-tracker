@@ -18,7 +18,7 @@ import type { CategoryType, TrackingColumn, UserProfile } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { apiRequest, buildApiUrl, setNativeSessionToken } from '../utils/api';
+import { apiRequest, buildApiUrl, isNativeCapacitor, setNativeSessionToken } from '../utils/api';
 import { clearUserOfflineData } from '../utils/offlineQueue';
 import {
   isPushSupported,
@@ -47,6 +47,8 @@ interface NotificationStatus {
   vapidConfigured: boolean;
   vapidPublicKey: string | null;
   subscriptionCount: number;
+  fcmConfigured: boolean;
+  fcmDeviceCount: number;
   globalEnabled: boolean;
   recentDeliveries: {
     id: string;
@@ -131,13 +133,13 @@ export function SettingsPage() {
   };
 
   const handleEnablePush = async () => {
-    if (!notifStatus?.vapidPublicKey) {
+    if (!isNativeCapacitor() && !notifStatus?.vapidPublicKey) {
       showToast('VAPID public key is not configured on the server.', 'error');
       return;
     }
     setPushLoading(true);
     try {
-      await subscribeToPush(notifStatus.vapidPublicKey);
+      await subscribeToPush(notifStatus?.vapidPublicKey || '');
       showToast('Push notifications enabled for this device!', 'success');
       await loadAll();
     } catch (err) {
@@ -375,17 +377,17 @@ export function SettingsPage() {
               size="sm"
               onClick={handleEnablePush}
               loading={pushLoading}
-              disabled={!notifStatus?.vapidConfigured}
+              disabled={!isNativeCapacitor() && !notifStatus?.vapidConfigured}
             >
               <Bell className="h-4 w-4" />
               <span>
-                {notifStatus && notifStatus.subscriptionCount > 0
+                {notifStatus && (notifStatus.subscriptionCount > 0 || notifStatus.fcmDeviceCount > 0)
                   ? 'Refresh Push Subscription'
                   : 'Enable Push on This Device'}
               </span>
             </Button>
 
-            {notifStatus && notifStatus.subscriptionCount > 0 && (
+            {notifStatus && (notifStatus.subscriptionCount > 0 || notifStatus.fcmDeviceCount > 0) && (
               <>
                 <Button
                   size="sm"
@@ -410,9 +412,18 @@ export function SettingsPage() {
         )}
 
         {notifStatus && (
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Registered devices: <strong className="text-slate-800 dark:text-slate-200">{notifStatus.subscriptionCount}</strong>
-            {!notifStatus.vapidConfigured && ' • Server VAPID keys not configured yet'}
+          <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1">
+            <div>
+              Web Push devices: <strong className="text-slate-800 dark:text-slate-200">{notifStatus.subscriptionCount}</strong>
+              {' • '}
+              Android FCM devices: <strong className="text-slate-800 dark:text-slate-200">{notifStatus.fcmDeviceCount}</strong>
+              {!notifStatus.vapidConfigured && ' • Server VAPID keys not configured yet'}
+            </div>
+            {!notifStatus.fcmConfigured && (
+              <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                Native Android closed-app FCM push requires adding FIREBASE_SERVICE_ACCOUNT_JSON on Render and google-services.json in the Android build.
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -516,16 +527,25 @@ export function SettingsPage() {
         </h2>
 
         <div className="flex flex-wrap gap-2.5">
+          {!isNativeCapacitor() && (
+            <a href={buildApiUrl('/api/downloads/android-apk')}>
+              <Button size="sm" type="button">
+                <Smartphone className="h-4 w-4" />
+                <span>Download Android APK</span>
+              </Button>
+            </a>
+          )}
+
           {outletCtx?.canInstall && outletCtx.onInstallApp ? (
-            <Button size="sm" onClick={outletCtx.onInstallApp}>
+            <Button size="sm" variant="outline" onClick={outletCtx.onInstallApp}>
               <Download className="h-4 w-4" />
-              <span>Install Application</span>
+              <span>Install Web App (PWA)</span>
             </Button>
           ) : (
             <div className="text-xs text-slate-500 dark:text-slate-400 w-full">
-              {outletCtx?.isStandalone
+              {outletCtx?.isStandalone || isNativeCapacitor()
                 ? 'VitalTrack is currently running as an installed application.'
-                : 'To install on mobile or desktop: use your browser menu ("Add to Home Screen" on iOS Safari, or "Install VitalTrack" in Chrome/Edge).'}
+                : 'To install as a PWA: use your browser menu ("Add to Home Screen" on iOS Safari, or "Install VitalTrack" in Chrome/Edge).'}
             </div>
           )}
 

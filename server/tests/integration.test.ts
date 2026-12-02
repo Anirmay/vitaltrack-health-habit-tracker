@@ -12,6 +12,7 @@ import { env } from '../config/env.js';
 import { createApp } from '../app.js';
 import { runMigrations } from '../db/migrate.js';
 import { closePool, query } from '../db/pool.js';
+import { resetFcmTokenCacheForTest, sendFcmToUser } from '../services/fcmService.js';
 import { getLocalDateParts } from '../utils/date.js';
 
 const hasDb = Boolean(process.env.DATABASE_URL);
@@ -418,6 +419,85 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
       }
       pushServer.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  it('registers native FCM device token, sends high-priority FCM HTTP v1 payload, and serves APK download route', async () => {
+    const fcmPayloads: { path: string; auth: string | undefined; body: unknown }[] = [];
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+    const httpModule = await import('node:http');
+    const mockServer = httpModule.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        if (req.url === '/token') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ access_token: 'mock-fcm-access-token', expires_in: 3600 }));
+          return;
+        }
+        fcmPayloads.push({
+          path: req.url || '',
+          auth: req.headers.authorization,
+          body: JSON.parse(raw),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ name: 'projects/vt/messages/1' }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+    const mockPort = (mockServer.address() as net.AddressInfo).port;
+    const baseMock = `http://127.0.0.1:${mockPort}`;
+
+    const prevFcm = env.firebaseServiceAccountJson;
+    resetFcmTokenCacheForTest();
+    env.firebaseServiceAccountJson = JSON.stringify({
+      project_id: 'vitaltrack-test-proj',
+      client_email: 'fcm@vitaltrack-test.iam.gserviceaccount.com',
+      private_key: privatePem,
+      token_uri: `${baseMock}/token`,
+    });
+
+    try {
+      const regRes = await agentA.post('/api/notifications/fcm/register').send({
+        token: 'fcm-device-token-sample-1234567890',
+        platform: 'android',
+        deviceName: 'Pixel-Test',
+      });
+      expect(regRes.status).toBe(201);
+
+      const statusRes = await agentA.get('/api/notifications/status');
+      expect(statusRes.status).toBe(200);
+      expect(statusRes.body.fcmConfigured).toBe(true);
+      expect(statusRes.body.fcmDeviceCount).toBe(1);
+
+      const meRes = await agentA.get('/api/auth/me');
+      const fcmSend = await sendFcmToUser(
+        meRes.body.user.id,
+        {
+          title: 'Meal Reminder',
+          body: "Meal Reminder: It's time for your Noon Meal.",
+          url: '/meal',
+        },
+        baseMock,
+      );
+      expect(fcmSend.sent).toBe(1);
+      expect(fcmPayloads).toHaveLength(1);
+      expect(fcmPayloads[0].path).toBe('/v1/projects/vitaltrack-test-proj/messages:send');
+      expect(fcmPayloads[0].auth).toBe('Bearer mock-fcm-access-token');
+      expect((fcmPayloads[0].body as { message: { android: { priority: string } } }).message.android.priority).toBe('high');
+
+      // Verify Android APK download endpoint
+      const apkInfo = await request(app).get('/api/downloads/android-apk/info');
+      expect(apkInfo.status).toBe(200);
+      expect(apkInfo.body.available).toBe(true);
+    } finally {
+      env.firebaseServiceAccountJson = prevFcm;
+      resetFcmTokenCacheForTest();
+      mockServer.close();
     }
   }, 20000);
 });

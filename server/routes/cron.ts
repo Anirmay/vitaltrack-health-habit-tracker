@@ -12,7 +12,7 @@ cronRouter.post('/dispatch-notifications', async (req, res, next) => {
       throw new AppError('Invalid or missing cron secret.', 401, 'UNAUTHORIZED_CRON');
     }
 
-    const summary = await dispatchDueNotifications(15);
+    const summary = await dispatchDueNotifications(20);
     res.json({ ok: true, ...summary });
   } catch (err) {
     next(err);

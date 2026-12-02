@@ -22,4 +22,8 @@ export const env = {
   smtpPass: process.env.SMTP_PASS || '',
   smtpFrom: process.env.SMTP_FROM || 'VitalTrack <noreply@vitaltrack.app>',
   resendApiKey: process.env.RESEND_API_KEY || '',
+  firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
+  androidApkUrl:
+    process.env.ANDROID_APK_URL ||
+    'https://github.com/Anirmay/vitaltrack-health-habit-tracker/releases/latest/download/VitalTrack-release.apk',
 };

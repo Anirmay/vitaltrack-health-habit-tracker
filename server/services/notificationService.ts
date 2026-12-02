@@ -2,6 +2,7 @@ import webpush from 'web-push';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
 import { getLocalDateParts } from '../utils/date.js';
+import { isFcmConfigured, sendFcmToUser } from './fcmService.js';
 import type { CategoryType } from './trackingService.js';
 
 let vapidInitialized = false;
@@ -96,16 +97,18 @@ export async function sendPushToUser(
   return { sent, failed };
 }
 
-export async function dispatchDueNotifications(windowMinutes = 10): Promise<{
+export async function dispatchDueNotifications(windowMinutes = 20): Promise<{
   checked: number;
   sent: number;
   skippedCompleted: number;
 }> {
-  if (!ensureVapidConfigured()) {
+  const vapidReady = ensureVapidConfigured();
+  const fcmReady = isFcmConfigured();
+  if (!vapidReady && !fcmReady) {
     return { checked: 0, sent: 0, skippedCompleted: 0 };
   }
 
-  // Fetch candidate columns for users who have global notifications enabled and at least 1 push subscription
+  // Fetch candidate columns for users with global notifications enabled and at least 1 Web Push or FCM device
   const candidates = await query<{
     user_id: string;
     timezone: string;
@@ -130,7 +133,10 @@ export async function dispatchDueNotifications(windowMinutes = 10): Promise<{
        AND tc.notification_enabled = TRUE
        AND tc.is_archived = FALSE
        AND tc.reminder_time IS NOT NULL
-       AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = tc.user_id)`,
+       AND (
+         EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = tc.user_id)
+         OR EXISTS (SELECT 1 FROM fcm_tokens ft WHERE ft.user_id = tc.user_id)
+       )`,
   );
 
   const now = new Date();
@@ -180,17 +186,22 @@ export async function dispatchDueNotifications(windowMinutes = 10): Promise<{
     }
 
     const msg = formatReminderMessage(row.category, row.column_name);
-    const result = await sendPushToUser(row.user_id, {
+    const payload = {
       ...msg,
       tag: `vitaltrack-${row.column_id}-${local.dateStr}`,
-    });
+    };
 
-    if (result.sent > 0) {
+    const [webResult, fcmResult] = await Promise.all([
+      vapidReady ? sendPushToUser(row.user_id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
+      fcmReady ? sendFcmToUser(row.user_id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
+    ]);
+
+    if (webResult.sent + fcmResult.sent > 0) {
       sent++;
     } else {
       await query(
         `UPDATE notification_deliveries
-         SET status = 'failed', error_message = 'No active push endpoints succeeded'
+         SET status = 'failed', error_message = 'No active Web Push or FCM endpoints succeeded'
          WHERE id = $1`,
         [deliveryInsert.rows[0].id],
       );

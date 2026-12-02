@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Sparkles, Mail, Lock, User, ArrowRight } from 'lucide-react';
+import { Sparkles, Mail, Lock, User, ArrowRight, Smartphone } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { apiRequest, buildApiUrl } from '../utils/api';
+import { apiRequest, buildApiUrl, isNativeCapacitor } from '../utils/api';
 import type { UserProfile } from '../types';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -275,6 +275,18 @@ export function AuthPage() {
             </>
           )}
         </Card>
+
+        {!isNativeCapacitor() && (
+          <div className="text-center">
+            <a
+              href={buildApiUrl('/api/downloads/android-apk')}
+              className="inline-flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-violet-500 dark:hover:text-violet-400 transition-colors"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              <span>Download Signed Android App (.apk)</span>
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import { apiRateLimiter } from './middleware/rateLimit.js';
 import { authRouter } from './routes/auth.js';
 import { cronRouter } from './routes/cron.js';
 import { dashboardRouter } from './routes/dashboard.js';
+import { downloadsRouter } from './routes/downloads.js';
 import { healthRouter } from './routes/health.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { settingsRouter } from './routes/settings.js';
@@ -61,6 +62,7 @@ export function createApp() {
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/cron', cronRouter);
+  app.use('/api/downloads', downloadsRouter);
 
   // Serve built React frontend in production
   const distDir = path.resolve(__dirname, '../dist');

@@ -117,6 +117,11 @@ export function DashboardPage() {
         window.dispatchEvent(new CustomEvent('vitaltrack:queue-updated'));
         showToast('Saved offline — will sync automatically.', 'info');
       }
+      window.dispatchEvent(
+        new CustomEvent('vitaltrack:reminders-dirty', {
+          detail: { columnId, recordDate: data.localToday, completed: nextCompleted },
+        }),
+      );
       await loadDashboard();
     } catch (err) {
       showToast((err as Error).message, 'error');

@@ -172,6 +172,11 @@ export function CategoryTrackerPage({
         window.dispatchEvent(new CustomEvent('vitaltrack:queue-updated'));
         showToast('Saved offline — will sync automatically.', 'info');
       }
+      window.dispatchEvent(
+        new CustomEvent('vitaltrack:reminders-dirty', {
+          detail: { columnId, recordDate: dateStr, completed },
+        }),
+      );
     } catch (err) {
       showToast((err as Error).message, 'error');
       fetchMonth();
@@ -208,6 +213,7 @@ export function CategoryTrackerPage({
         window.dispatchEvent(new CustomEvent('vitaltrack:queue-updated'));
         showToast('Saved offline — will sync automatically.', 'info');
       }
+      window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
     } catch (err) {
       showToast((err as Error).message, 'error');
       fetchMonth();
@@ -243,6 +249,7 @@ export function CategoryTrackerPage({
     });
     showToast('Column settings updated', 'success');
     await fetchMonth();
+    window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
   };
 
   const handleMoveColumn = async (columnId: string, direction: 'left' | 'right') => {

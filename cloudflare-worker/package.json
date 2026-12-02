@@ -1,0 +1,13 @@
+{
+  "name": "vitaltrack-cron-dispatcher",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "deploy": "npx wrangler deploy",
+    "tail": "npx wrangler tail"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250204.0",
+    "wrangler": "^3.109.0"
+  }
+}

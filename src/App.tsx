@@ -1,7 +1,12 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { isNativeCapacitor } from './utils/api';
-import { registerNativePushNotifications } from './utils/push';
+import {
+  requestNativeLocalPermissions,
+  syncAndroidLocalReminders,
+  updateCachedTaskCompletion,
+} from './utils/localReminders';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -47,11 +52,61 @@ function NativePushSync() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (user && isNativeCapacitor()) {
-      registerNativePushNotifications((path) => navigate(path)).catch(() => {
-        // Ignore if google-services.json isn't configured yet or permission denied
-      });
-    }
+    if (!user || !isNativeCapacitor()) return;
+
+    let active = true;
+    const init = async () => {
+      try {
+        await requestNativeLocalPermissions();
+        if (active) {
+          await syncAndroidLocalReminders(user.id);
+        }
+      } catch {
+        // Ignore if permissions denied
+      }
+    };
+    void init();
+
+    const listenerPromise = LocalNotifications.addListener(
+      'localNotificationActionPerformed',
+      (action) => {
+        const url = action.notification.extra?.url;
+        if (typeof url === 'string' && url.startsWith('/')) {
+          navigate(url);
+        }
+      },
+    );
+
+    const onDirty = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        columnId?: string;
+        recordDate?: string;
+        completed?: boolean;
+      }>).detail;
+      if (detail?.columnId && detail?.recordDate && typeof detail.completed === 'boolean') {
+        updateCachedTaskCompletion(user.id, detail.columnId, detail.recordDate, detail.completed);
+      }
+      void syncAndroidLocalReminders(user.id);
+    };
+
+    const onSynced = () => void syncAndroidLocalReminders(user.id);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAndroidLocalReminders(user.id);
+      }
+    };
+
+    window.addEventListener('vitaltrack:reminders-dirty', onDirty);
+    window.addEventListener('vitaltrack:synced', onSynced);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      active = false;
+      window.removeEventListener('vitaltrack:reminders-dirty', onDirty);
+      window.removeEventListener('vitaltrack:synced', onSynced);
+      document.removeEventListener('visibilitychange', onVisible);
+      void listenerPromise.then((h) => h.remove());
+    };
   }, [user, navigate]);
 
   return null;

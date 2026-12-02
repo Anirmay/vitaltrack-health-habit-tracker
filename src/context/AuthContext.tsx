@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import type { UserProfile } from '../types';
 import { apiRequest, setNativeSessionToken } from '../utils/api';
 import { clearUserOfflineData, setOfflineQueueUserId } from '../utils/offlineQueue';
+import { cancelAllAndroidLocalReminders } from '../utils/localReminders';
 import { useTheme } from './ThemeContext';
 
 interface AuthContextValue {
@@ -50,14 +51,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshUser]);
 
   const logout = useCallback(async () => {
+    const prevId = user?.id;
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } finally {
       setNativeSessionToken(null);
       await clearUserOfflineData();
+      await cancelAllAndroidLocalReminders(prevId);
       setUser(null);
     }
-  }, [setUser]);
+  }, [setUser, user?.id]);
 
   return (
     <AuthContext.Provider value={{ user, loading, refreshUser, setUser, logout }}>

@@ -8,6 +8,7 @@ import {
 } from '../utils/date.js';
 import { isValidDateStr } from '../services/trackingService.js';
 import { isRowStrikethroughEligible } from '../../src/utils/date.js';
+import { makeNotificationId } from '../../src/utils/localReminders.js';
 
 describe('Date, Leap Year & Timezone Utilities', () => {
   it('handles 28, 29 (leap year), 30, and 31 day months accurately', () => {
@@ -110,5 +111,26 @@ describe('Automatic Midnight Strikethrough Rules', () => {
         completedCount: 2,
       }),
     ).toBe(false);
+  });
+});
+
+describe('Android Local Notification ID Deterministic Mapping', () => {
+  it('generates positive distinct 32-bit integer IDs across days and columns', () => {
+    const colA = '279a556b-9f1a-47a2-87dc-988101c154a2';
+    const colB = '93f4d8e1-2d1b-444c-99b0-231076a520ab';
+    const ids = new Set<number>();
+
+    for (let d = 0; d < 14; d++) {
+      const idA = makeNotificationId(colA, d);
+      const idB = makeNotificationId(colB, d);
+      expect(idA).toBeGreaterThan(0);
+      expect(idA).toBeLessThan(2_147_483_647);
+      expect(idB).toBeGreaterThan(0);
+      expect(idB).toBeLessThan(2_147_483_647);
+      expect(makeNotificationId(colA, d)).toBe(idA); // Deterministic
+      ids.add(idA);
+      ids.add(idB);
+    }
+    expect(ids.size).toBe(28);
   });
 });

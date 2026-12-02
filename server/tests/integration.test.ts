@@ -494,6 +494,18 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
       const apkInfo = await request(app).get('/api/downloads/android-apk/info');
       expect(apkInfo.status).toBe(200);
       expect(apkInfo.body.available).toBe(true);
+
+      // Verify cron rejects invalid secret with 401
+      const prevCronSecret = env.cronSecret;
+      env.cronSecret = 'strict-cron-secret-123';
+      try {
+        const badCron = await request(app)
+          .post('/api/cron/dispatch-notifications')
+          .set('x-cron-secret', 'wrong-secret');
+        expect(badCron.status).toBe(401);
+      } finally {
+        env.cronSecret = prevCronSecret;
+      }
     } finally {
       env.firebaseServiceAccountJson = prevFcm;
       resetFcmTokenCacheForTest();

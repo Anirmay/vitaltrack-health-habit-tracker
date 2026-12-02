@@ -173,11 +173,17 @@ export async function dispatchDueNotifications(windowMinutes = 20): Promise<{
       continue;
     }
 
-    // Skip if already delivered today (idempotent atomic insert)
+    // Skip if already sent today; allow up to 3 attempts if a prior delivery failed
     const deliveryInsert = await query<{ id: string }>(
-      `INSERT INTO notification_deliveries (user_id, column_id, local_date, status)
-       VALUES ($1, $2, $3::date, 'sent')
-       ON CONFLICT (user_id, column_id, local_date) DO NOTHING
+      `INSERT INTO notification_deliveries (user_id, column_id, local_date, status, attempt_count)
+       VALUES ($1, $2, $3::date, 'sent', 1)
+       ON CONFLICT (user_id, column_id, local_date) DO UPDATE
+         SET status = 'sent',
+             attempt_count = notification_deliveries.attempt_count + 1,
+             sent_at = NOW(),
+             error_message = NULL
+         WHERE notification_deliveries.status = 'failed'
+           AND notification_deliveries.attempt_count < 3
        RETURNING id`,
       [row.user_id, row.column_id, local.dateStr],
     );
@@ -191,19 +197,28 @@ export async function dispatchDueNotifications(windowMinutes = 20): Promise<{
       tag: `vitaltrack-${row.column_id}-${local.dateStr}`,
     };
 
-    const [webResult, fcmResult] = await Promise.all([
-      vapidReady ? sendPushToUser(row.user_id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
-      fcmReady ? sendFcmToUser(row.user_id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
-    ]);
+    try {
+      const [webResult, fcmResult] = await Promise.all([
+        vapidReady ? sendPushToUser(row.user_id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
+        fcmReady ? sendFcmToUser(row.user_id, payload) : Promise.resolve({ sent: 0, failed: 0 }),
+      ]);
 
-    if (webResult.sent + fcmResult.sent > 0) {
-      sent++;
-    } else {
+      if (webResult.sent + fcmResult.sent > 0) {
+        sent++;
+      } else {
+        await query(
+          `UPDATE notification_deliveries
+           SET status = 'failed', error_message = 'No active Web Push or FCM endpoints succeeded'
+           WHERE id = $1`,
+          [deliveryInsert.rows[0].id],
+        );
+      }
+    } catch (err) {
       await query(
         `UPDATE notification_deliveries
-         SET status = 'failed', error_message = 'No active Web Push or FCM endpoints succeeded'
+         SET status = 'failed', error_message = $2
          WHERE id = $1`,
-        [deliveryInsert.rows[0].id],
+        [deliveryInsert.rows[0].id, (err as Error).message.slice(0, 250)],
       );
     }
   }

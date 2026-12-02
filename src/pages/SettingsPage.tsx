@@ -25,6 +25,16 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
 } from '../utils/push';
+import {
+  cancelAllAndroidLocalReminders,
+  getLocalReminderDiagnostics,
+  type LocalReminderDiagnostics,
+  openBatteryOptimizationSettings,
+  openExactAlarmSettings,
+  requestNativeLocalPermissions,
+  sendTestLocalNotification,
+  syncAndroidLocalReminders,
+} from '../utils/localReminders';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Switch } from '../components/ui/Switch';
@@ -77,6 +87,7 @@ export function SettingsPage() {
 
   const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
   const [notifStatus, setNotifStatus] = useState<NotificationStatus | null>(null);
+  const [nativeDiag, setNativeDiag] = useState<LocalReminderDiagnostics | null>(null);
   const [pushLoading, setPushLoading] = useState(false);
   const [editingCol, setEditingCol] = useState<TrackingColumn | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -91,6 +102,9 @@ export function SettingsPage() {
       ]);
       setSettingsData(s);
       setNotifStatus(n);
+      if (isNativeCapacitor()) {
+        setNativeDiag(await getLocalReminderDiagnostics());
+      }
     } catch (err) {
       showToast((err as Error).message, 'error');
     }
@@ -112,6 +126,7 @@ export function SettingsPage() {
       });
       setUser(res.user);
       showToast('Preferences saved', 'success');
+      window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
     } catch (err) {
       showToast((err as Error).message, 'error');
       loadAll();
@@ -188,6 +203,7 @@ export function SettingsPage() {
       setDeleteOpen(false);
       setNativeSessionToken(null);
       await clearUserOfflineData();
+      await cancelAllAndroidLocalReminders(user.id);
       setUser(null);
       showToast('Account permanently deleted.', 'info');
     } catch (err) {
@@ -363,7 +379,76 @@ export function SettingsPage() {
           Daily Web Push reminders fire at each column&apos;s configured reminder time in your local timezone, and automatically skip tasks you already completed today.
         </p>
 
-        {!isPushSupported() ? (
+        {isNativeCapacitor() ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-3.5 space-y-2 text-xs">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Android Offline Exact Alarms Active
+              </div>
+              <div className="text-slate-500 dark:text-slate-400">
+                Scheduled alarms on this phone: <strong>{nativeDiag?.pendingCount ?? 0}</strong> • Permission:{' '}
+                <strong className="capitalize">{nativeDiag?.notificationPermission || 'checking'}</strong> • Exact Alarm:{' '}
+                <strong className="capitalize">{nativeDiag?.exactAlarmStatus || 'checking'}</strong> • Battery Exemption:{' '}
+                <strong>{nativeDiag?.ignoringBatteryOptimizations ? 'Unrestricted' : 'Restricted (Tap below)'}</strong>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                loading={pushLoading}
+                onClick={async () => {
+                  setPushLoading(true);
+                  try {
+                    await requestNativeLocalPermissions();
+                    const res = await syncAndroidLocalReminders(user.id);
+                    setNativeDiag(await getLocalReminderDiagnostics());
+                    showToast(`Scheduled ${res.scheduled} upcoming exact alarms.`, 'success');
+                  } catch (err) {
+                    showToast((err as Error).message, 'error');
+                  } finally {
+                    setPushLoading(false);
+                  }
+                }}
+              >
+                <Bell className="h-4 w-4" />
+                <span>Sync Local Alarms</span>
+              </Button>
+
+              <Button
+                size="sm"
+                variant="outline"
+                loading={pushLoading}
+                onClick={async () => {
+                  setPushLoading(true);
+                  try {
+                    await sendTestLocalNotification();
+                    showToast('Test alarm scheduled (fires in 2 seconds)!', 'success');
+                  } catch (err) {
+                    showToast((err as Error).message, 'error');
+                  } finally {
+                    setPushLoading(false);
+                  }
+                }}
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>Test Local Alarm (2s)</span>
+              </Button>
+
+              {nativeDiag && nativeDiag.exactAlarmStatus !== 'granted' && (
+                <Button size="sm" variant="outline" onClick={openExactAlarmSettings}>
+                  Allow Exact Alarms
+                </Button>
+              )}
+
+              {nativeDiag && !nativeDiag.ignoringBatteryOptimizations && (
+                <Button size="sm" variant="outline" onClick={openBatteryOptimizationSettings}>
+                  Disable Battery Optimization
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : !isPushSupported() ? (
           <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-300">
             Web Push notifications are not supported by this browser. On iPhone/iPad, install VitalTrack to your Home Screen first.
           </div>

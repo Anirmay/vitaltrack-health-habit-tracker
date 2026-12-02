@@ -1,0 +1,500 @@
+import { query, withTransaction } from '../db/pool.js';
+import { AppError } from '../middleware/errorHandler.js';
+import { formatMonthRange, getLocalDateParts } from '../utils/date.js';
+
+export type CategoryType = 'meal' | 'protein' | 'exercise';
+
+export interface TrackingColumnDTO {
+  id: string;
+  category: CategoryType;
+  name: string;
+  color: string;
+  displayOrder: number;
+  reminderTime: string | null;
+  notificationEnabled: boolean;
+  isDefault: boolean;
+  isArchived: boolean;
+}
+
+export interface MonthDataDTO {
+  category: CategoryType;
+  year: number;
+  month: number;
+  yearMonth: string;
+  daysInMonth: number;
+  dates: string[];
+  localToday: string;
+  currentYearMonth: string;
+  settings: {
+    startDate: string | null;
+    defaultView: 'table' | 'calendar' | null;
+    showStrikethrough: boolean;
+  };
+  columns: TrackingColumnDTO[];
+  records: Record<string, Record<string, boolean>>;
+  dayStatuses: Record<string, { noExercise: boolean }>;
+}
+
+export function isValidDateStr(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() + 1 === m &&
+    dt.getUTCDate() === d
+  );
+}
+
+export async function getMonthData(
+  userId: string,
+  category: CategoryType,
+  year: number,
+  month: number,
+  timezone: string,
+): Promise<MonthDataDTO> {
+  const { startDate: monthStart, endDate: monthEnd, daysInMonth, dates } =
+    formatMonthRange(year, month);
+  const localParts = getLocalDateParts(timezone);
+
+  const settingsRes = await query<{
+    start_date: string | null;
+    default_view: 'table' | 'calendar' | null;
+    show_strikethrough: boolean;
+  }>(
+    `SELECT start_date, default_view, show_strikethrough
+     FROM category_settings
+     WHERE user_id = $1 AND category = $2`,
+    [userId, category],
+  );
+
+  const settings = settingsRes.rows[0]
+    ? {
+        startDate: settingsRes.rows[0].start_date,
+        defaultView: settingsRes.rows[0].default_view,
+        showStrikethrough: settingsRes.rows[0].show_strikethrough,
+      }
+    : { startDate: null, defaultView: null, showStrikethrough: true };
+
+  // Include active columns PLUS archived columns that have records in this month so history is preserved
+  const colRes = await query<{
+    id: string;
+    category: CategoryType;
+    name: string;
+    color: string;
+    display_order: number;
+    reminder_time: string | null;
+    notification_enabled: boolean;
+    is_default: boolean;
+    is_archived: boolean;
+  }>(
+    `SELECT DISTINCT tc.id, tc.category, tc.name, tc.color, tc.display_order,
+            tc.reminder_time, tc.notification_enabled, tc.is_default, tc.is_archived, tc.created_at
+     FROM tracking_columns tc
+     LEFT JOIN daily_records dr
+       ON dr.column_id = tc.id
+       AND dr.user_id = $1
+       AND dr.record_date >= $3::date
+       AND dr.record_date <= $4::date
+     WHERE tc.user_id = $1
+       AND tc.category = $2
+       AND (tc.is_archived = FALSE OR dr.id IS NOT NULL)
+     ORDER BY tc.is_archived ASC, tc.display_order ASC, tc.created_at ASC`,
+    [userId, category, monthStart, monthEnd],
+  );
+
+  const recRes = await query<{
+    record_date: string;
+    column_id: string;
+    completed: boolean;
+  }>(
+    `SELECT record_date, column_id, completed
+     FROM daily_records
+     WHERE user_id = $1
+       AND category = $2
+       AND record_date >= $3::date
+       AND record_date <= $4::date`,
+    [userId, category, monthStart, monthEnd],
+  );
+
+  const statusRes = await query<{
+    record_date: string;
+    no_exercise: boolean;
+  }>(
+    `SELECT record_date, no_exercise
+     FROM daily_day_statuses
+     WHERE user_id = $1
+       AND category = $2
+       AND record_date >= $3::date
+       AND record_date <= $4::date`,
+    [userId, category, monthStart, monthEnd],
+  );
+
+  const records: Record<string, Record<string, boolean>> = {};
+  for (const row of recRes.rows) {
+    if (!records[row.record_date]) {
+      records[row.record_date] = {};
+    }
+    records[row.record_date][row.column_id] = row.completed;
+  }
+
+  const dayStatuses: Record<string, { noExercise: boolean }> = {};
+  for (const row of statusRes.rows) {
+    dayStatuses[row.record_date] = { noExercise: row.no_exercise };
+  }
+
+  return {
+    category,
+    year,
+    month,
+    yearMonth: `${year}-${String(month).padStart(2, '0')}`,
+    daysInMonth,
+    dates,
+    localToday: localParts.dateStr,
+    currentYearMonth: localParts.yearMonth,
+    settings,
+    columns: colRes.rows.map((c) => ({
+      id: c.id,
+      category: c.category,
+      name: c.name,
+      color: c.color,
+      displayOrder: c.display_order,
+      reminderTime: c.reminder_time,
+      notificationEnabled: c.notification_enabled,
+      isDefault: c.is_default,
+      isArchived: c.is_archived,
+    })),
+    records,
+    dayStatuses,
+  };
+}
+
+export async function updateCategorySettings(
+  userId: string,
+  category: CategoryType,
+  input: {
+    startDate?: string;
+    defaultView?: 'table' | 'calendar' | null;
+    showStrikethrough?: boolean;
+  },
+): Promise<{
+  category: CategoryType;
+  startDate: string | null;
+  defaultView: 'table' | 'calendar' | null;
+  showStrikethrough: boolean;
+}> {
+  if (input.startDate !== undefined && !isValidDateStr(input.startDate)) {
+    throw new AppError('Invalid start date.', 400, 'INVALID_DATE');
+  }
+
+  await query(
+    `INSERT INTO category_settings (user_id, category, start_date, default_view, show_strikethrough)
+     VALUES ($1, $2, $3::date, $4, COALESCE($5, TRUE))
+     ON CONFLICT (user_id, category) DO UPDATE
+       SET start_date = COALESCE($3::date, category_settings.start_date),
+           default_view = CASE WHEN $6::boolean THEN $4 ELSE category_settings.default_view END,
+           show_strikethrough = COALESCE($5, category_settings.show_strikethrough),
+           updated_at = NOW()`,
+    [
+      userId,
+      category,
+      input.startDate ?? null,
+      input.defaultView ?? null,
+      input.showStrikethrough ?? null,
+      input.defaultView !== undefined,
+    ],
+  );
+
+  const res = await query<{
+    start_date: string | null;
+    default_view: 'table' | 'calendar' | null;
+    show_strikethrough: boolean;
+  }>(
+    'SELECT start_date, default_view, show_strikethrough FROM category_settings WHERE user_id = $1 AND category = $2',
+    [userId, category],
+  );
+
+  return {
+    category,
+    startDate: res.rows[0].start_date,
+    defaultView: res.rows[0].default_view,
+    showStrikethrough: res.rows[0].show_strikethrough,
+  };
+}
+
+async function assertDateWritable(
+  userId: string,
+  category: CategoryType,
+  recordDate: string,
+  timezone: string,
+): Promise<void> {
+  if (!isValidDateStr(recordDate)) {
+    throw new AppError('Invalid calendar date.', 400, 'INVALID_DATE');
+  }
+
+  const localParts = getLocalDateParts(timezone);
+  const recordMonth = recordDate.slice(0, 7);
+  if (recordMonth > localParts.yearMonth) {
+    throw new AppError(
+      'You cannot mark dates belonging to future months.',
+      400,
+      'FUTURE_MONTH_RESTRICTED',
+    );
+  }
+
+  const settingsRes = await query<{ start_date: string | null }>(
+    'SELECT start_date FROM category_settings WHERE user_id = $1 AND category = $2',
+    [userId, category],
+  );
+  const startDate = settingsRes.rows[0]?.start_date;
+  if (!startDate) {
+    throw new AppError(
+      'Please select a tracking start date first.',
+      400,
+      'START_DATE_REQUIRED',
+    );
+  }
+  if (recordDate < startDate) {
+    throw new AppError(
+      'Dates before your selected tracking start date cannot be modified.',
+      400,
+      'BEFORE_START_DATE',
+    );
+  }
+}
+
+export async function toggleDailyRecord(
+  userId: string,
+  category: CategoryType,
+  timezone: string,
+  input: { columnId: string; recordDate: string; completed: boolean },
+): Promise<void> {
+  await assertDateWritable(userId, category, input.recordDate, timezone);
+
+  const colRes = await query<{ id: string; is_archived: boolean }>(
+    'SELECT id, is_archived FROM tracking_columns WHERE id = $1 AND user_id = $2 AND category = $3',
+    [input.columnId, userId, category],
+  );
+
+  if (colRes.rowCount === 0) {
+    throw new AppError('Tracking column not found.', 404, 'COLUMN_NOT_FOUND');
+  }
+  if (colRes.rows[0].is_archived) {
+    throw new AppError('Archived columns cannot be modified.', 400, 'COLUMN_ARCHIVED');
+  }
+
+  await withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO daily_records (user_id, category, column_id, record_date, completed, completed_at, updated_at)
+       VALUES ($1, $2, $3, $4::date, $5, CASE WHEN $5 THEN NOW() ELSE NULL END, NOW())
+       ON CONFLICT (user_id, column_id, record_date) DO UPDATE
+         SET completed = EXCLUDED.completed,
+             completed_at = CASE WHEN EXCLUDED.completed THEN NOW() ELSE NULL END,
+             updated_at = NOW()`,
+      [userId, category, input.columnId, input.recordDate, input.completed],
+    );
+
+    // If an exercise is completed on this date, automatically clear no_exercise
+    if (category === 'exercise' && input.completed) {
+      await client.query(
+        `INSERT INTO daily_day_statuses (user_id, category, record_date, no_exercise, updated_at)
+         VALUES ($1, 'exercise', $2::date, FALSE, NOW())
+         ON CONFLICT (user_id, category, record_date) DO UPDATE
+           SET no_exercise = FALSE, updated_at = NOW()`,
+        [userId, input.recordDate],
+      );
+    }
+  });
+}
+
+export async function setExerciseNoExercise(
+  userId: string,
+  timezone: string,
+  input: { recordDate: string; noExercise: boolean },
+): Promise<void> {
+  await assertDateWritable(userId, 'exercise', input.recordDate, timezone);
+
+  await withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO daily_day_statuses (user_id, category, record_date, no_exercise, updated_at)
+       VALUES ($1, 'exercise', $2::date, $3, NOW())
+       ON CONFLICT (user_id, category, record_date) DO UPDATE
+         SET no_exercise = EXCLUDED.no_exercise, updated_at = NOW()`,
+      [userId, input.recordDate, input.noExercise],
+    );
+
+    if (input.noExercise) {
+      await client.query(
+        `UPDATE daily_records
+         SET completed = FALSE, completed_at = NULL, updated_at = NOW()
+         WHERE user_id = $1 AND category = 'exercise' AND record_date = $2::date`,
+        [userId, input.recordDate],
+      );
+    }
+  });
+}
+
+export async function createColumn(
+  userId: string,
+  category: CategoryType,
+  input: {
+    name: string;
+    color?: string;
+    reminderTime?: string | null;
+    notificationEnabled?: boolean;
+  },
+): Promise<TrackingColumnDTO> {
+  const maxOrderRes = await query<{ max_order: number }>(
+    `SELECT COALESCE(MAX(display_order), -1)::int AS max_order
+     FROM tracking_columns
+     WHERE user_id = $1 AND category = $2 AND is_archived = FALSE`,
+    [userId, category],
+  );
+  const nextOrder = maxOrderRes.rows[0].max_order + 1;
+  const palette = ['#8b5cf6', '#10b981', '#3b82f6', '#06b6d4', '#f59e0b', '#ec4899', '#ef4444'];
+  const defaultColor = palette[nextOrder % palette.length];
+
+  const inserted = await query<{
+    id: string;
+    category: CategoryType;
+    name: string;
+    color: string;
+    display_order: number;
+    reminder_time: string | null;
+    notification_enabled: boolean;
+    is_default: boolean;
+    is_archived: boolean;
+  }>(
+    `INSERT INTO tracking_columns (
+       user_id, category, name, color, display_order, reminder_time, notification_enabled, is_default
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE)
+     RETURNING id, category, name, color, display_order, reminder_time, notification_enabled, is_default, is_archived`,
+    [
+      userId,
+      category,
+      input.name.trim(),
+      input.color || defaultColor,
+      nextOrder,
+      input.reminderTime || null,
+      Boolean(input.notificationEnabled && input.reminderTime),
+    ],
+  );
+
+  const c = inserted.rows[0];
+  return {
+    id: c.id,
+    category: c.category,
+    name: c.name,
+    color: c.color,
+    displayOrder: c.display_order,
+    reminderTime: c.reminder_time,
+    notificationEnabled: c.notification_enabled,
+    isDefault: c.is_default,
+    isArchived: c.is_archived,
+  };
+}
+
+export async function updateColumn(
+  userId: string,
+  columnId: string,
+  input: {
+    name?: string;
+    color?: string;
+    reminderTime?: string | null;
+    notificationEnabled?: boolean;
+    displayOrder?: number;
+    isArchived?: boolean;
+  },
+): Promise<TrackingColumnDTO> {
+  const existing = await query<{ id: string }>(
+    'SELECT id FROM tracking_columns WHERE id = $1 AND user_id = $2',
+    [columnId, userId],
+  );
+  if (existing.rowCount === 0) {
+    throw new AppError('Column not found.', 404, 'COLUMN_NOT_FOUND');
+  }
+
+  const hasReminderField = input.reminderTime !== undefined;
+  const hasArchivedField = input.isArchived !== undefined;
+
+  const updated = await query<{
+    id: string;
+    category: CategoryType;
+    name: string;
+    color: string;
+    display_order: number;
+    reminder_time: string | null;
+    notification_enabled: boolean;
+    is_default: boolean;
+    is_archived: boolean;
+  }>(
+    `UPDATE tracking_columns
+     SET name = COALESCE($1, name),
+         color = COALESCE($2, color),
+         reminder_time = CASE WHEN $3::boolean THEN $4 ELSE reminder_time END,
+         notification_enabled = COALESCE($5, notification_enabled),
+         display_order = COALESCE($6, display_order),
+         is_archived = COALESCE($7, is_archived),
+         archived_at = CASE
+           WHEN $8::boolean AND $7 = TRUE THEN NOW()
+           WHEN $8::boolean AND $7 = FALSE THEN NULL
+           ELSE archived_at
+         END,
+         updated_at = NOW()
+     WHERE id = $9 AND user_id = $10
+     RETURNING id, category, name, color, display_order, reminder_time, notification_enabled, is_default, is_archived`,
+    [
+      input.name?.trim() ?? null,
+      input.color ?? null,
+      hasReminderField,
+      input.reminderTime ?? null,
+      input.notificationEnabled ?? null,
+      input.displayOrder ?? null,
+      input.isArchived ?? null,
+      hasArchivedField,
+      columnId,
+      userId,
+    ],
+  );
+
+  const c = updated.rows[0];
+  return {
+    id: c.id,
+    category: c.category,
+    name: c.name,
+    color: c.color,
+    displayOrder: c.display_order,
+    reminderTime: c.reminder_time,
+    notificationEnabled: c.notification_enabled,
+    isDefault: c.is_default,
+    isArchived: c.is_archived,
+  };
+}
+
+export async function reorderColumns(
+  userId: string,
+  category: CategoryType,
+  columnIds: string[],
+): Promise<void> {
+  await withTransaction(async (client) => {
+    for (let i = 0; i < columnIds.length; i++) {
+      await client.query(
+        `UPDATE tracking_columns
+         SET display_order = $1, updated_at = NOW()
+         WHERE id = $2 AND user_id = $3 AND category = $4`,
+        [i, columnIds[i], userId, category],
+      );
+    }
+  });
+}
+
+export async function deleteColumn(userId: string, columnId: string): Promise<void> {
+  const res = await query(
+    'DELETE FROM tracking_columns WHERE id = $1 AND user_id = $2 RETURNING id',
+    [columnId, userId],
+  );
+  if (res.rowCount === 0) {
+    throw new AppError('Column not found.', 404, 'COLUMN_NOT_FOUND');
+  }
+}

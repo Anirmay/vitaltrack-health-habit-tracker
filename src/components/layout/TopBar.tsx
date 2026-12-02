@@ -5,7 +5,6 @@ import {
   Moon,
   WifiOff,
   RefreshCw,
-  Download,
   Sparkles,
 } from 'lucide-react';
 import { useClock } from '../../context/ClockContext';
@@ -17,17 +16,9 @@ interface TopBarProps {
   isOnline: boolean;
   pendingCount: number;
   isSyncing: boolean;
-  canInstall: boolean;
-  onInstallApp: () => void;
 }
 
-export function TopBar({
-  isOnline,
-  pendingCount,
-  isSyncing,
-  canInstall,
-  onInstallApp,
-}: TopBarProps) {
+export function TopBar({ isOnline, pendingCount, isSyncing }: TopBarProps) {
   const { clock, timezone } = useClock();
   const { resolvedTheme, setTheme } = useTheme();
   const { user, setUser } = useAuth();
@@ -83,16 +74,6 @@ export function TopBar({
               <RefreshCw className="h-3 w-3 animate-spin" />
               <span>Syncing...</span>
             </span>
-          )}
-
-          {canInstall && (
-            <button
-              onClick={onInstallApp}
-              className="lg:hidden inline-flex items-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white px-2.5 py-1.5 text-xs font-semibold shadow-sm"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Install</span>
-            </button>
           )}
 
           <button

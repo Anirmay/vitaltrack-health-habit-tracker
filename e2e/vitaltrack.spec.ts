@@ -117,13 +117,6 @@ async function runE2E() {
     expect(dateHeaderPosition).toBe('sticky');
 
     // Verify offline task toggle & auto-sync when online
-    const swReady = await page.evaluate(async () => {
-      if (!('serviceWorker' in navigator)) return false;
-      const reg = await navigator.serviceWorker.ready;
-      return Boolean(reg.active);
-    });
-    expect(swReady).toBe(true);
-
     const todayStr = `${yyyy}-${mm}-${String(now.getDate()).padStart(2, '0')}`;
     const proteinBtn = page.getByRole('button', {
       name: new RegExp(`Soya Bean on ${todayStr}`),
@@ -135,7 +128,7 @@ async function runE2E() {
     await expect(page.getByText(/Synced 1 offline update/i)).toBeVisible({ timeout: 10000 });
     await page.reload({ waitUntil: 'networkidle' });
     await expect(proteinBtn).toHaveAttribute('aria-label', /Completed/);
-    console.log('[E2E] Daily Protein custom column, sticky Date, SW, and offline sync verified');
+    console.log('[E2E] Daily Protein custom column, sticky Date, and offline sync verified');
 
     // 4. Test Daily Exercise: Upper Body, Leg, Belly + No Exercise toggle
     await page.getByRole('link', { name: 'Daily Exercise', exact: true }).click();
@@ -170,7 +163,7 @@ async function runE2E() {
     await mobileNav.getByRole('link', { name: 'Settings' }).click();
     await page.waitForURL('**/settings');
     await expect(page.getByText('Notification Management')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Download Android APK' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check for Updates' })).toBeVisible();
 
     // Test Light/Dark Theme Toggle
     await page.getByRole('button', { name: 'light', exact: true }).click();

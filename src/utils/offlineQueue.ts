@@ -1,7 +1,7 @@
 const DB_NAME = 'vitaltrack_offline_db';
 const DB_VERSION = 2;
 const STORE_NAME = 'pending_mutations';
-const API_CACHE_NAME = 'vitaltrack-api-cache-v1';
+const READ_CACHE_PREFIX = 'vitaltrack_read_cache_';
 
 export interface OfflineMutation {
   id?: number;
@@ -34,6 +34,23 @@ let activeUserId: string | null = null;
 
 export function setOfflineQueueUserId(userId: string | null): void {
   activeUserId = userId;
+}
+
+export function saveOfflineReadCache<T>(userId: string, key: string, data: T): void {
+  try {
+    localStorage.setItem(`${READ_CACHE_PREFIX}${userId}_${key}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage limits
+  }
+}
+
+export function loadOfflineReadCache<T>(userId: string, key: string): T | null {
+  try {
+    const raw = localStorage.getItem(`${READ_CACHE_PREFIX}${userId}_${key}`);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function enqueueOfflineMutation(
@@ -89,22 +106,16 @@ export async function clearUserOfflineData(): Promise<void> {
     // Ignore
   }
 
-  // 2. Wipe Service Worker API cache directly AND notify active SW
+  // 2. Wipe user-scoped offline read caches from localStorage
   try {
-    if (typeof caches !== 'undefined') {
-      await caches.delete(API_CACHE_NAME);
-      const keys = await caches.keys();
-      for (const key of keys) {
-        if (key.includes('api-cache')) {
-          await caches.delete(key);
-        }
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(READ_CACHE_PREFIX)) {
+        toRemove.push(k);
       }
     }
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      reg?.active?.postMessage({ type: 'CLEAR_USER_CACHE' });
-      navigator.serviceWorker.controller?.postMessage({ type: 'CLEAR_USER_CACHE' });
-    }
+    for (const k of toRemove) localStorage.removeItem(k);
   } catch {
     // Ignore
   }
@@ -128,7 +139,7 @@ export async function flushOfflineMutations(
 
     let synced = 0;
     for (const item of items) {
-      // Security: never replay another user's queued mutations; delete foreign items immediately
+      // Security: never replay another user's queued mutations
       if (item.userId !== currentUserId) {
         await new Promise<void>((resolve) => {
           const tx = db.transaction(STORE_NAME, 'readwrite');

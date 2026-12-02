@@ -26,6 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { useClock } from '../context/ClockContext';
 import { useToast } from '../context/ToastContext';
 import { apiRequest } from '../utils/api';
+import { loadOfflineReadCache, saveOfflineReadCache } from '../utils/offlineQueue';
 import { formatTimeString } from '../utils/date';
 import { Card } from '../components/ui/Card';
 import { ProgressRing } from '../components/ui/ProgressRing';
@@ -74,15 +75,25 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const loadDashboard = useCallback(async () => {
+    if (user) {
+      const cached = loadOfflineReadCache<DashboardData>(user.id, 'dashboard');
+      if (cached && !data) setData(cached);
+    }
     try {
       const res = await apiRequest<DashboardData>('/api/dashboard');
       setData(res);
+      if (user) saveOfflineReadCache(user.id, 'dashboard', res);
     } catch (err) {
-      showToast((err as Error).message || 'Failed to load dashboard', 'error');
+      const cached = user ? loadOfflineReadCache<DashboardData>(user.id, 'dashboard') : null;
+      if (cached) {
+        setData(cached);
+      } else {
+        showToast((err as Error).message || 'Failed to load dashboard', 'error');
+      }
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [user, showToast]);
 
   useEffect(() => {
     loadDashboard();

@@ -9,18 +9,13 @@ import {
   User,
   PanelLeftClose,
   PanelLeftOpen,
-  Download,
   Sparkles,
-  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { buildApiUrl, isNativeCapacitor } from '../../utils/api';
 
 interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
-  canInstall: boolean;
-  onInstallApp: () => void;
 }
 
 const navItems = [
@@ -32,12 +27,7 @@ const navItems = [
   { to: '/profile', label: 'Profile', icon: User },
 ];
 
-export function Sidebar({
-  collapsed,
-  onToggleCollapse,
-  canInstall,
-  onInstallApp,
-}: SidebarProps) {
+export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const { user } = useAuth();
 
   return (
@@ -100,27 +90,6 @@ export function Sidebar({
       </nav>
 
       <div className="p-3 border-t border-slate-200/70 dark:border-slate-800/80 space-y-2.5">
-        {canInstall && (
-          <button
-            onClick={onInstallApp}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white px-3 py-2.5 text-xs font-semibold shadow-md shadow-violet-600/20 transition-all"
-          >
-            <Download className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>Install App</span>}
-          </button>
-        )}
-
-        {!isNativeCapacitor() && (
-          <a
-            href={buildApiUrl('/api/downloads/android-apk')}
-            className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-200 px-3 py-2 text-xs font-medium transition-colors"
-            title="Download Android APK"
-          >
-            <Smartphone className="h-4 w-4 shrink-0 text-emerald-500" />
-            {!collapsed && <span>Android APK</span>}
-          </a>
-        )}
-
         {user && (
           <NavLink
             to="/profile"

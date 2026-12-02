@@ -28,6 +28,8 @@ export function ClockProvider({ children }: { children: React.ReactNode }) {
   const prevDateRef = useRef(clock.dateStr);
 
   useEffect(() => {
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
     const update = () => {
       const next = getClockSnapshot(timezone, timeFormat);
       setClock(next);
@@ -37,9 +39,38 @@ export function ClockProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
+    const startTicker = () => {
+      if (intervalId !== null) return;
+      update();
+      intervalId = setInterval(update, 1000);
+    };
+
+    const stopTicker = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startTicker();
+      } else {
+        stopTicker();
+      }
+    };
+
+    if (document.visibilityState === 'visible') {
+      startTicker();
+    } else {
+      update();
+    }
+
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopTicker();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [timezone, timeFormat]);
 
   return (

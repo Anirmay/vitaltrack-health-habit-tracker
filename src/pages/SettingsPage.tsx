@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
 import {
   Settings as SettingsIcon,
   Bell,
@@ -13,6 +12,7 @@ import {
   Smartphone,
   SlidersHorizontal,
   RotateCcw,
+  RefreshCw,
 } from 'lucide-react';
 import type { CategoryType, TrackingColumn, UserProfile } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -21,10 +21,10 @@ import { useToast } from '../context/ToastContext';
 import { apiRequest, buildApiUrl, isNativeCapacitor, setNativeSessionToken } from '../utils/api';
 import { clearUserOfflineData } from '../utils/offlineQueue';
 import {
-  isPushSupported,
-  subscribeToPush,
-  unsubscribeFromPush,
-} from '../utils/push';
+  type AppUpdateInfo,
+  checkForAppUpdate,
+  CURRENT_APP_VERSION,
+} from '../utils/appVersion';
 import {
   cancelAllAndroidLocalReminders,
   getLocalReminderDiagnostics,
@@ -53,23 +53,6 @@ interface SettingsResponse {
   columns: TrackingColumn[];
 }
 
-interface NotificationStatus {
-  vapidConfigured: boolean;
-  vapidPublicKey: string | null;
-  subscriptionCount: number;
-  fcmConfigured: boolean;
-  fcmDeviceCount: number;
-  globalEnabled: boolean;
-  recentDeliveries: {
-    id: string;
-    localDate: string;
-    sentAt: string;
-    status: string;
-    columnName: string;
-    category: string;
-  }[];
-}
-
 const COMMON_TIMEZONES =
   typeof Intl !== 'undefined' && 'supportedValuesOf' in Intl
     ? (Intl as unknown as { supportedValuesOf: (k: string) => string[] }).supportedValuesOf('timeZone')
@@ -79,16 +62,12 @@ export function SettingsPage() {
   const { user, setUser, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
-  const outletCtx = useOutletContext<{
-    canInstall?: boolean;
-    onInstallApp?: () => void;
-    isStandalone?: boolean;
-  } | null>();
 
   const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
-  const [notifStatus, setNotifStatus] = useState<NotificationStatus | null>(null);
   const [nativeDiag, setNativeDiag] = useState<LocalReminderDiagnostics | null>(null);
   const [pushLoading, setPushLoading] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [editingCol, setEditingCol] = useState<TrackingColumn | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
@@ -96,12 +75,8 @@ export function SettingsPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [s, n] = await Promise.all([
-        apiRequest<SettingsResponse>('/api/settings'),
-        apiRequest<NotificationStatus>('/api/notifications/status'),
-      ]);
+      const s = await apiRequest<SettingsResponse>('/api/settings');
       setSettingsData(s);
-      setNotifStatus(n);
       if (isNativeCapacitor()) {
         setNativeDiag(await getLocalReminderDiagnostics());
       }
@@ -147,45 +122,20 @@ export function SettingsPage() {
     }
   };
 
-  const handleEnablePush = async () => {
-    if (!isNativeCapacitor() && !notifStatus?.vapidPublicKey) {
-      showToast('VAPID public key is not configured on the server.', 'error');
-      return;
-    }
-    setPushLoading(true);
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
     try {
-      await subscribeToPush(notifStatus?.vapidPublicKey || '');
-      showToast('Push notifications enabled for this device!', 'success');
-      await loadAll();
+      const info = await checkForAppUpdate();
+      setUpdateInfo(info);
+      if (info.updateAvailable) {
+        showToast(`New update ${info.tagName} is available!`, 'success');
+      } else {
+        showToast(`You are on the latest version (v${CURRENT_APP_VERSION}).`, 'info');
+      }
     } catch (err) {
-      showToast((err as Error).message, 'error');
+      showToast((err as Error).message || 'Could not check for updates', 'error');
     } finally {
-      setPushLoading(false);
-    }
-  };
-
-  const handleDisablePush = async () => {
-    setPushLoading(true);
-    try {
-      await unsubscribeFromPush();
-      showToast('Push notifications unsubscribed on this device.', 'info');
-      await loadAll();
-    } catch (err) {
-      showToast((err as Error).message, 'error');
-    } finally {
-      setPushLoading(false);
-    }
-  };
-
-  const handleTestPush = async () => {
-    setPushLoading(true);
-    try {
-      await apiRequest('/api/notifications/test', { method: 'POST' });
-      showToast('Test push sent! Check your notifications.', 'success');
-    } catch (err) {
-      showToast((err as Error).message, 'error');
-    } finally {
-      setPushLoading(false);
+      setCheckingUpdate(false);
     }
   };
 
@@ -212,9 +162,6 @@ export function SettingsPage() {
       setDeleting(false);
     }
   };
-
-  const permissionState =
-    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -361,7 +308,7 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {/* Push Notifications */}
+      {/* Native Android Notifications */}
       <Card className="p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold flex items-center gap-2">
@@ -376,17 +323,17 @@ export function SettingsPage() {
         </div>
 
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Daily Web Push reminders fire at each column&apos;s configured reminder time in your local timezone, and automatically skip tasks you already completed today.
+          Daily reminders run locally on your Android device at your selected times—even offline, with the screen locked, or after a reboot—and automatically cancel for tasks already completed today.
         </p>
 
         {isNativeCapacitor() ? (
           <div className="space-y-3">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-3.5 space-y-2 text-xs">
               <div className="font-semibold text-slate-900 dark:text-slate-100">
-                Android Offline Exact Alarms Active
+                Android Offline Recurring Alarms Active
               </div>
               <div className="text-slate-500 dark:text-slate-400">
-                Scheduled alarms on this phone: <strong>{nativeDiag?.pendingCount ?? 0}</strong> • Permission:{' '}
+                Active recurring reminders: <strong>{nativeDiag?.pendingCount ?? 0}</strong> • Permission:{' '}
                 <strong className="capitalize">{nativeDiag?.notificationPermission || 'checking'}</strong> • Exact Alarm:{' '}
                 <strong className="capitalize">{nativeDiag?.exactAlarmStatus || 'checking'}</strong> • Battery Exemption:{' '}
                 <strong>{nativeDiag?.ignoringBatteryOptimizations ? 'Unrestricted' : 'Restricted (Tap below)'}</strong>
@@ -401,9 +348,9 @@ export function SettingsPage() {
                   setPushLoading(true);
                   try {
                     await requestNativeLocalPermissions();
-                    const res = await syncAndroidLocalReminders(user.id);
+                    const res = await syncAndroidLocalReminders(user.id, true);
                     setNativeDiag(await getLocalReminderDiagnostics());
-                    showToast(`Scheduled ${res.scheduled} upcoming exact alarms.`, 'success');
+                    showToast(`Synced ${res.scheduled} recurring Android alarms.`, 'success');
                   } catch (err) {
                     showToast((err as Error).message, 'error');
                   } finally {
@@ -448,67 +395,9 @@ export function SettingsPage() {
               )}
             </div>
           </div>
-        ) : !isPushSupported() ? (
-          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-300">
-            Web Push notifications are not supported by this browser. On iPhone/iPad, install VitalTrack to your Home Screen first.
-          </div>
-        ) : permissionState === 'denied' ? (
-          <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-500">
-            Notification permission is currently blocked in your browser settings. Allow notifications for this site and reload to subscribe.
-          </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button
-              size="sm"
-              onClick={handleEnablePush}
-              loading={pushLoading}
-              disabled={!isNativeCapacitor() && !notifStatus?.vapidConfigured}
-            >
-              <Bell className="h-4 w-4" />
-              <span>
-                {notifStatus && (notifStatus.subscriptionCount > 0 || notifStatus.fcmDeviceCount > 0)
-                  ? 'Refresh Push Subscription'
-                  : 'Enable Push on This Device'}
-              </span>
-            </Button>
-
-            {notifStatus && (notifStatus.subscriptionCount > 0 || notifStatus.fcmDeviceCount > 0) && (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleTestPush}
-                  loading={pushLoading}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Send Test Notification</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={handleDisablePush}
-                  loading={pushLoading}
-                >
-                  <span>Unsubscribe Device</span>
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-
-        {notifStatus && (
-          <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1">
-            <div>
-              Web Push devices: <strong className="text-slate-800 dark:text-slate-200">{notifStatus.subscriptionCount}</strong>
-              {' • '}
-              Android FCM devices: <strong className="text-slate-800 dark:text-slate-200">{notifStatus.fcmDeviceCount}</strong>
-              {!notifStatus.vapidConfigured && ' • Server VAPID keys not configured yet'}
-            </div>
-            {!notifStatus.fcmConfigured && (
-              <div className="text-[11px] text-amber-600 dark:text-amber-400">
-                Native Android closed-app FCM push requires adding FIREBASE_SERVICE_ACCOUNT_JSON on Render and google-services.json in the Android build.
-              </div>
-            )}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-3 text-xs text-slate-500 dark:text-slate-400">
+            Configure your per-column reminder times here or on each category page. On the VitalTrack Android app, alarms automatically schedule natively on your device.
           </div>
         )}
       </Card>
@@ -604,34 +493,45 @@ export function SettingsPage() {
         </Card>
       )}
 
-      {/* Install PWA & Export Data */}
+      {/* App Updates & Data Export */}
       <Card className="p-5 sm:p-6 space-y-4">
-        <h2 className="text-base font-bold flex items-center gap-2">
-          <Smartphone className="h-4 w-4 text-violet-500" />
-          <span>App Installation & Data Export</span>
-        </h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-bold flex items-center gap-2">
+            <Smartphone className="h-4 w-4 text-violet-500" />
+            <span>App Updates & Data Export</span>
+          </h2>
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+            v{CURRENT_APP_VERSION}
+          </span>
+        </div>
 
         <div className="flex flex-wrap gap-2.5">
-          {!isNativeCapacitor() && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCheckUpdate}
+            loading={checkingUpdate}
+          >
+            <RefreshCw className="h-4 w-4" />
+            <span>Check for Updates</span>
+          </Button>
+
+          {updateInfo?.updateAvailable && (
+            <a href={updateInfo.downloadUrl} target="_blank" rel="noreferrer">
+              <Button size="sm" type="button">
+                <Download className="h-4 w-4" />
+                <span>Download Update ({updateInfo.tagName})</span>
+              </Button>
+            </a>
+          )}
+
+          {!isNativeCapacitor() && !updateInfo?.updateAvailable && (
             <a href={buildApiUrl('/api/downloads/android-apk')}>
               <Button size="sm" type="button">
                 <Smartphone className="h-4 w-4" />
                 <span>Download Android APK</span>
               </Button>
             </a>
-          )}
-
-          {outletCtx?.canInstall && outletCtx.onInstallApp ? (
-            <Button size="sm" variant="outline" onClick={outletCtx.onInstallApp}>
-              <Download className="h-4 w-4" />
-              <span>Install Web App (PWA)</span>
-            </Button>
-          ) : (
-            <div className="text-xs text-slate-500 dark:text-slate-400 w-full">
-              {outletCtx?.isStandalone || isNativeCapacitor()
-                ? 'VitalTrack is currently running as an installed application.'
-                : 'To install as a PWA: use your browser menu ("Add to Home Screen" on iOS Safari, or "Install VitalTrack" in Chrome/Edge).'}
-            </div>
           )}
 
           <a href={buildApiUrl('/api/settings/export?format=json')}>

@@ -13,6 +13,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useClock } from '../../context/ClockContext';
 import { useToast } from '../../context/ToastContext';
 import { apiRequest } from '../../utils/api';
+import { loadOfflineReadCache, saveOfflineReadCache } from '../../utils/offlineQueue';
 import { formatMonthTitle } from '../../utils/date';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
@@ -50,20 +51,34 @@ export function CategoryTrackerPage({
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
   const fetchMonth = useCallback(async () => {
+    const cacheKey = `month_${category}_${year}_${month}`;
+    if (user) {
+      const cached = loadOfflineReadCache<MonthData>(user.id, cacheKey);
+      if (cached && !data) {
+        setData(cached);
+        if (cached.settings.defaultView) setViewMode(cached.settings.defaultView);
+      }
+    }
     try {
       const res = await apiRequest<MonthData>(
         `/api/tracking/${category}/month?year=${year}&month=${month}`,
       );
       setData(res);
+      if (user) saveOfflineReadCache(user.id, cacheKey, res);
       if (res.settings.defaultView) {
         setViewMode(res.settings.defaultView);
       }
     } catch (err) {
-      showToast((err as Error).message || 'Failed to load tracker data', 'error');
+      const cached = user ? loadOfflineReadCache<MonthData>(user.id, cacheKey) : null;
+      if (cached) {
+        setData(cached);
+      } else {
+        showToast((err as Error).message || 'Failed to load tracker data', 'error');
+      }
     } finally {
       setLoading(false);
     }
-  }, [category, year, month, showToast]);
+  }, [category, year, month, user, showToast]);
 
   useEffect(() => {
     setLoading(true);

@@ -1,25 +1,48 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { isNativeCapacitor } from './utils/api';
-import {
-  requestNativeLocalPermissions,
-  syncAndroidLocalReminders,
-  updateCachedTaskCompletion,
-} from './utils/localReminders';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ClockProvider } from './context/ClockContext';
 import { AppShell } from './components/layout/AppShell';
 import { AuthPage } from './pages/AuthPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { MealPage } from './pages/MealPage';
-import { ProteinPage } from './pages/ProteinPage';
-import { ExercisePage } from './pages/ExercisePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { ProfilePage } from './pages/ProfilePage';
+import { isNativeCapacitor } from './utils/api';
+import {
+  requestNativeLocalPermissions,
+  syncAndroidLocalReminders,
+  updateCachedTaskCompletion,
+} from './utils/localReminders';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const MealPage = lazy(() =>
+  import('./pages/MealPage').then((m) => ({ default: m.MealPage })),
+);
+const ProteinPage = lazy(() =>
+  import('./pages/ProteinPage').then((m) => ({ default: m.ProteinPage })),
+);
+const ExercisePage = lazy(() =>
+  import('./pages/ExercisePage').then((m) => ({ default: m.ExercisePage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+);
+
+function PageLoader() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-violet-500 border-t-transparent" />
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -47,7 +70,7 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function NativePushSync() {
+function NativeAlarmSync() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -55,6 +78,8 @@ function NativePushSync() {
     if (!user || !isNativeCapacitor()) return;
 
     let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
     const init = async () => {
       try {
         await requestNativeLocalPermissions();
@@ -77,6 +102,13 @@ function NativePushSync() {
       },
     );
 
+    const scheduleSync = (force = false) => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void syncAndroidLocalReminders(user.id, force);
+      }, 350);
+    };
+
     const onDirty = (ev: Event) => {
       const detail = (ev as CustomEvent<{
         columnId?: string;
@@ -86,13 +118,13 @@ function NativePushSync() {
       if (detail?.columnId && detail?.recordDate && typeof detail.completed === 'boolean') {
         updateCachedTaskCompletion(user.id, detail.columnId, detail.recordDate, detail.completed);
       }
-      void syncAndroidLocalReminders(user.id);
+      scheduleSync(true);
     };
 
-    const onSynced = () => void syncAndroidLocalReminders(user.id);
+    const onSynced = () => scheduleSync(true);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        void syncAndroidLocalReminders(user.id);
+        scheduleSync(false);
       }
     };
 
@@ -102,6 +134,7 @@ function NativePushSync() {
 
     return () => {
       active = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
       window.removeEventListener('vitaltrack:reminders-dirty', onDirty);
       window.removeEventListener('vitaltrack:synced', onSynced);
       document.removeEventListener('visibilitychange', onVisible);
@@ -119,33 +152,35 @@ export function App() {
         <AuthProvider>
           <ClockProvider>
             <BrowserRouter>
-              <NativePushSync />
-              <Routes>
-                <Route
-                  path="/login"
-                  element={
-                    <PublicOnlyRoute>
-                      <AuthPage />
-                    </PublicOnlyRoute>
-                  }
-                />
-                <Route path="/reset-password" element={<ResetPasswordPage />} />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <AppShell />
-                    </ProtectedRoute>
-                  }
-                >
-                  <Route path="/" element={<DashboardPage />} />
-                  <Route path="/meal" element={<MealPage />} />
-                  <Route path="/protein" element={<ProteinPage />} />
-                  <Route path="/exercise" element={<ExercisePage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="/profile" element={<ProfilePage />} />
-                </Route>
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+              <NativeAlarmSync />
+              <Suspense fallback={<PageLoader />}>
+                <Routes>
+                  <Route
+                    path="/login"
+                    element={
+                      <PublicOnlyRoute>
+                        <AuthPage />
+                      </PublicOnlyRoute>
+                    }
+                  />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
+                  <Route
+                    element={
+                      <ProtectedRoute>
+                        <AppShell />
+                      </ProtectedRoute>
+                    }
+                  >
+                    <Route path="/" element={<DashboardPage />} />
+                    <Route path="/meal" element={<MealPage />} />
+                    <Route path="/protein" element={<ProteinPage />} />
+                    <Route path="/exercise" element={<ExercisePage />} />
+                    <Route path="/settings" element={<SettingsPage />} />
+                    <Route path="/profile" element={<ProfilePage />} />
+                  </Route>
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Suspense>
             </BrowserRouter>
           </ClockProvider>
         </AuthProvider>

@@ -9,6 +9,7 @@ import {
 import { isValidDateStr } from '../services/trackingService.js';
 import { isRowStrikethroughEligible } from '../../src/utils/date.js';
 import { makeNotificationId } from '../../src/utils/localReminders.js';
+import { isNewerVersion } from '../../src/utils/appVersion.js';
 
 describe('Date, Leap Year & Timezone Utilities', () => {
   it('handles 28, 29 (leap year), 30, and 31 day months accurately', () => {
@@ -132,5 +133,15 @@ describe('Android Local Notification ID Deterministic Mapping', () => {
       ids.add(idB);
     }
     expect(ids.size).toBe(28);
+  });
+});
+
+describe('Android App Semver Update Checker', () => {
+  it('detects newer GitHub Release versions accurately', () => {
+    expect(isNewerVersion('1.1.1', '1.1.0')).toBe(true);
+    expect(isNewerVersion('v1.2.0', '1.1.0')).toBe(true);
+    expect(isNewerVersion('2.0.0', '1.9.9')).toBe(true);
+    expect(isNewerVersion('1.1.0', '1.1.0')).toBe(false);
+    expect(isNewerVersion('1.0.0', '1.1.0')).toBe(false);
   });
 });

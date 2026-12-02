@@ -16,14 +16,8 @@ services:
           property: connectionString
       - key: SESSION_SECRET
         generateValue: true
-      - key: CRON_SECRET
-        generateValue: true
-      - key: VAPID_SUBJECT
-        value: mailto:admin@vitaltrack.app
-      - key: VAPID_PUBLIC_KEY
-        sync: false
-      - key: VAPID_PRIVATE_KEY
-        sync: false
+      - key: APP_URL
+        value: https://vitaltrack-app.onrender.com
 
 databases:
   - name: vitaltrack-db

@@ -1,25 +1,31 @@
-const CACHE_NAME = 'vitaltrack-cache-v1';
+const STATIC_CACHE = 'vitaltrack-static-v2';
+const API_CACHE = 'vitaltrack-api-cache-v1';
 const STATIC_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {}),
+    caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {}),
   );
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
+  const validCaches = new Set([STATIC_CACHE, API_CACHE]);
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
+      Promise.all(keys.filter((k) => !validCaches.has(k)).map((k) => caches.delete(k))),
     ),
   );
   self.clients.claim();
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  }
+  if (event.data.type === 'CLEAR_USER_CACHE') {
+    event.waitUntil(caches.delete(API_CACHE));
   }
 });
 
@@ -30,31 +36,34 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for API GET requests with cache fallback for offline viewing
+  // Never cache /api/auth/* responses; cache only tracking/dashboard GETs in isolated API_CACHE
   if (url.pathname.startsWith('/api/')) {
-    if (url.pathname.startsWith('/api/tracking/') || url.pathname === '/api/dashboard' || url.pathname === '/api/auth/me') {
+    if (url.pathname === '/api/auth/logout') return;
+    if (url.pathname.startsWith('/api/tracking/') || url.pathname === '/api/dashboard') {
       event.respondWith(
         fetch(request)
           .then((response) => {
             if (response.ok) {
               const copy = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+              caches.open(API_CACHE).then((cache) => cache.put(request, copy));
+            } else if (response.status === 401 || response.status === 403) {
+              caches.delete(API_CACHE);
             }
             return response;
           })
-          .catch(() => caches.match(request)),
+          .catch(() => caches.open(API_CACHE).then((cache) => cache.match(request))),
       );
     }
     return;
   }
 
-  // Navigation & static assets: network-first for HTML, cache-first for hashed JS/CSS/icons
+  // Navigation & static assets
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          caches.open(STATIC_CACHE).then((cache) => cache.put('/index.html', copy));
           return response;
         })
         .catch(() => caches.match('/index.html')),
@@ -69,7 +78,7 @@ self.addEventListener('fetch', (event) => {
         fetch(request).then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy));
           }
           return response;
         }),

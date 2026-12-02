@@ -76,7 +76,8 @@ authRouter.post('/register', authRateLimiter, async (req, res, next) => {
       userAgent: req.get('user-agent'),
     });
     setSessionCookie(res, sessionToken);
-    res.status(201).json({ user });
+    const isNative = req.get('x-client-platform') === 'native';
+    res.status(201).json(isNative ? { user, sessionToken } : { user });
   } catch (err) {
     next(err);
   }
@@ -90,7 +91,8 @@ authRouter.post('/login', authRateLimiter, async (req, res, next) => {
       userAgent: req.get('user-agent'),
     });
     setSessionCookie(res, sessionToken);
-    res.json({ user });
+    const isNative = req.get('x-client-platform') === 'native';
+    res.json(isNative ? { user, sessionToken } : { user });
   } catch (err) {
     next(err);
   }
@@ -98,7 +100,11 @@ authRouter.post('/login', authRateLimiter, async (req, res, next) => {
 
 authRouter.post('/logout', async (req, res, next) => {
   try {
-    const rawToken = req.cookies?.vitaltrack_session;
+    const authHeader = req.get('authorization');
+    const bearerToken = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : undefined;
+    const rawToken = req.cookies?.vitaltrack_session || bearerToken;
     if (rawToken && typeof rawToken === 'string') {
       await query('DELETE FROM sessions WHERE token_hash = $1', [sha256(rawToken)]);
     }

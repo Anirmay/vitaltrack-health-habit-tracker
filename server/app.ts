@@ -30,9 +30,22 @@ export function createApp() {
     }),
   );
 
+  const allowedOrigins = new Set([
+    env.appUrl.replace(/\/$/, ''),
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+  ]);
+
   app.use(
     cors({
-      origin: env.isProduction ? env.appUrl : true,
+      origin: (origin, callback) => {
+        if (!env.isProduction || !origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
       credentials: true,
     }),
   );

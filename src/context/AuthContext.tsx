@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { UserProfile } from '../types';
-import { apiRequest } from '../utils/api';
+import { apiRequest, setNativeSessionToken } from '../utils/api';
+import { clearUserOfflineData, setOfflineQueueUserId } from '../utils/offlineQueue';
 import { useTheme } from './ThemeContext';
 
 interface AuthContextValue {
@@ -14,9 +15,23 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUserState] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const { setTheme } = useTheme();
+
+  const setUser: React.Dispatch<React.SetStateAction<UserProfile | null>> = useCallback(
+    (action) => {
+      setUserState((prev) => {
+        const next = typeof action === 'function' ? action(prev) : action;
+        setOfflineQueueUserId(next?.id ?? null);
+        if (prev?.id && next?.id && prev.id !== next.id) {
+          void clearUserOfflineData().then(() => setOfflineQueueUserId(next.id));
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const refreshUser = useCallback(async () => {
     try {
@@ -28,7 +43,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [setTheme]);
+  }, [setTheme, setUser]);
 
   useEffect(() => {
     refreshUser();
@@ -38,9 +53,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } finally {
+      setNativeSessionToken(null);
+      await clearUserOfflineData();
       setUser(null);
     }
-  }, []);
+  }, [setUser]);
 
   return (
     <AuthContext.Provider value={{ user, loading, refreshUser, setUser, logout }}>

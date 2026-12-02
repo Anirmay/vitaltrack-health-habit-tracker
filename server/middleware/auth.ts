@@ -56,7 +56,11 @@ export async function requireAuth(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+    const authHeader = req.get('authorization');
+    const bearerToken = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : undefined;
+    const rawToken = req.cookies?.[SESSION_COOKIE_NAME] || bearerToken;
     if (!rawToken || typeof rawToken !== 'string') {
       throw new AppError('Authentication required.', 401, 'UNAUTHORIZED');
     }

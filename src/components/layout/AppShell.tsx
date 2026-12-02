@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
 import { TopBar } from './TopBar';
 import { flushOfflineMutations, getPendingMutationCount } from '../../utils/offlineQueue';
+import { buildApiUrl, getNativeAuthHeaders } from '../../utils/api';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -20,25 +22,34 @@ export function AppShell() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
+  const { user } = useAuth();
   const { showToast } = useToast();
+  const syncInFlightRef = useRef(false);
 
   const syncPending = useCallback(async () => {
+    if (!user || syncInFlightRef.current) return;
     const count = await getPendingMutationCount();
     setPendingCount(count);
     if (count > 0 && navigator.onLine) {
+      syncInFlightRef.current = true;
       setIsSyncing(true);
       try {
-        const res = await flushOfflineMutations();
+        const res = await flushOfflineMutations(
+          user.id,
+          buildApiUrl,
+          getNativeAuthHeaders(),
+        );
         setPendingCount(res.remaining);
         if (res.synced > 0) {
           showToast(`Synced ${res.synced} offline update${res.synced > 1 ? 's' : ''}.`, 'success');
           window.dispatchEvent(new CustomEvent('vitaltrack:synced'));
         }
       } finally {
+        syncInFlightRef.current = false;
         setIsSyncing(false);
       }
     }
-  }, [showToast]);
+  }, [user, showToast]);
 
   useEffect(() => {
     const standalone =

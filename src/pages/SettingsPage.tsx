@@ -18,7 +18,8 @@ import type { CategoryType, TrackingColumn, UserProfile } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { apiRequest } from '../utils/api';
+import { apiRequest, buildApiUrl, setNativeSessionToken } from '../utils/api';
+import { clearUserOfflineData } from '../utils/offlineQueue';
 import {
   isPushSupported,
   subscribeToPush,
@@ -183,6 +184,8 @@ export function SettingsPage() {
         ),
       });
       setDeleteOpen(false);
+      setNativeSessionToken(null);
+      await clearUserOfflineData();
       setUser(null);
       showToast('Account permanently deleted.', 'info');
     } catch (err) {
@@ -526,13 +529,13 @@ export function SettingsPage() {
             </div>
           )}
 
-          <a href="/api/settings/export?format=json">
+          <a href={buildApiUrl('/api/settings/export?format=json')}>
             <Button size="sm" variant="outline" type="button">
               <Download className="h-4 w-4" />
               <span>Export JSON</span>
             </Button>
           </a>
-          <a href="/api/settings/export?format=csv">
+          <a href={buildApiUrl('/api/settings/export?format=csv')}>
             <Button size="sm" variant="outline" type="button">
               <Download className="h-4 w-4" />
               <span>Export CSV</span>

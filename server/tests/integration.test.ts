@@ -1,8 +1,18 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import https from 'node:https';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
+import webpush from 'web-push';
+import { env } from '../config/env.js';
 import { createApp } from '../app.js';
 import { runMigrations } from '../db/migrate.js';
 import { closePool, query } from '../db/pool.js';
+import { getLocalDateParts } from '../utils/date.js';
 
 const hasDb = Boolean(process.env.DATABASE_URL);
 
@@ -17,12 +27,12 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
 
   beforeAll(async () => {
     await runMigrations();
-  });
+  }, 20000);
 
   afterAll(async () => {
     await query('DELETE FROM users WHERE email = ANY($1)', [[emailA, emailB]]);
     await closePool();
-  });
+  }, 20000);
 
   it('registers User A, seeds defaults, logs out, and logs back in', async () => {
     const reg = await agentA.post('/api/auth/register').send({
@@ -49,7 +59,7 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     });
     expect(login.status).toBe(200);
     expect(login.body.user.email).toBe(emailA.toLowerCase());
-  });
+  }, 20000);
 
   it('enforces start dates, future-month restrictions, and leap-year day counts on Meal Check', async () => {
     const feb2024 = await agentA.get('/api/tracking/meal/month?year=2024&month=2');
@@ -104,7 +114,7 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
       completed: true,
     });
     expect(validToday.status).toBe(200);
-  });
+  }, 20000);
 
   it('supports Protein custom columns, rename, and archive preserving historical records', async () => {
     const initial = await agentA.get('/api/tracking/protein/month?year=2026&month=12');
@@ -148,7 +158,7 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     // Feb 2026 has 0 active columns because archived columns don't carry forward
     const feb2026 = await agentA.get('/api/tracking/protein/month?year=2026&month=2');
     expect(feb2026.body.columns).toHaveLength(0);
-  });
+  }, 20000);
 
   it('handles Exercise defaults and No Exercise mutual exclusion', async () => {
     await agentA.patch('/api/tracking/exercise/settings').send({
@@ -177,7 +187,7 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     const updated = await agentA.get('/api/tracking/exercise/month?year=2026&month=11');
     expect(updated.body.dayStatuses['2026-11-10'].noExercise).toBe(true);
     expect(updated.body.records['2026-11-10'][upperId]).toBe(false);
-  });
+  }, 20000);
 
   it('isolates data strictly between users and exports JSON/CSV', async () => {
     const regB = await agentB.post('/api/auth/register').send({
@@ -206,5 +216,208 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     const exportCsv = await agentA.get('/api/settings/export?format=csv');
     expect(exportCsv.status).toBe(200);
     expect(exportCsv.text).toContain('category,record_date,column_name,completed');
+  }, 20000);
+
+  it('delivers password reset email over SMTP, resets password, and revokes old sessions', async () => {
+    let capturedEmail = '';
+    const smtpServer = net.createServer((socket) => {
+      let inData = false;
+      socket.write('220 localhost SMTP Test\r\n');
+      socket.on('data', (chunk) => {
+        const text = chunk.toString('utf8');
+        if (inData) {
+          capturedEmail += text;
+          if (capturedEmail.includes('\r\n.\r\n')) {
+            inData = false;
+            socket.write('250 2.0.0 OK\r\n');
+          }
+          return;
+        }
+        const upper = text.toUpperCase();
+        if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+          socket.write('250-localhost\r\n250 AUTH PLAIN LOGIN\r\n');
+        } else if (upper.startsWith('AUTH ')) {
+          socket.write('235 2.7.0 Authentication successful\r\n');
+        } else if (upper.startsWith('MAIL FROM') || upper.startsWith('RCPT TO')) {
+          socket.write('250 2.1.0 OK\r\n');
+        } else if (upper.startsWith('DATA')) {
+          inData = true;
+          socket.write('354 Start mail input\r\n');
+        } else if (upper.startsWith('QUIT')) {
+          socket.write('221 Bye\r\n');
+          socket.end();
+        } else {
+          socket.write('250 OK\r\n');
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => smtpServer.listen(0, '127.0.0.1', resolve));
+    const port = (smtpServer.address() as net.AddressInfo).port;
+
+    const prevHost = env.smtpHost;
+    const prevPort = env.smtpPort;
+    const prevUser = env.smtpUser;
+    const prevPass = env.smtpPass;
+    const prevSecure = env.smtpSecure;
+
+    env.smtpHost = '127.0.0.1';
+    env.smtpPort = port;
+    env.smtpUser = 'testuser';
+    env.smtpPass = 'testpass';
+    env.smtpSecure = false;
+
+    try {
+      const forgotRes = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: emailA });
+      expect(forgotRes.status).toBe(200);
+      expect(forgotRes.body.smtpConfigured).toBe(true);
+
+      const unwrapped = capturedEmail.replace(/=\r?\n/g, '');
+      const match = unwrapped.match(/token=3D([A-Za-z0-9_%-]+)|token=([A-Za-z0-9_%-]+)/);
+      const rawToken = decodeURIComponent(match?.[1] || match?.[2] || '');
+      expect(rawToken.length).toBeGreaterThan(10);
+
+      const newPass = 'ResetStrongPass456!';
+      const resetRes = await request(app)
+        .post('/api/auth/reset-password')
+        .send({ token: rawToken, newPassword: newPass });
+      expect(resetRes.status).toBe(200);
+
+      // Existing session for User A must now be revoked
+      const oldSessionCheck = await agentA.get('/api/auth/me');
+      expect(oldSessionCheck.status).toBe(401);
+
+      // Logging in with new password works
+      const reLogin = await agentA
+        .post('/api/auth/login')
+        .send({ email: emailA, password: newPass });
+      expect(reLogin.status).toBe(200);
+    } finally {
+      env.smtpHost = prevHost;
+      env.smtpPort = prevPort;
+      env.smtpUser = prevUser;
+      env.smtpPass = prevPass;
+      env.smtpSecure = prevSecure;
+      smtpServer.close();
+    }
+  }, 20000);
+
+  it('delivers encrypted Web Push notification via cron, deduplicates, and skips completed tasks', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vt-push-'));
+    const keyFile = path.join(tmpDir, 'key.pem');
+    const certFile = path.join(tmpDir, 'cert.pem');
+    const opensslBin =
+      process.platform === 'win32'
+        ? 'C:\\Program Files\\Git\\usr\\bin\\openssl.exe'
+        : 'openssl';
+    execFileSync(opensslBin, [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-keyout',
+      keyFile,
+      '-out',
+      certFile,
+      '-days',
+      '1',
+      '-nodes',
+      '-subj',
+      '/CN=127.0.0.1',
+    ]);
+
+    const receivedPushes: { headers: Record<string, string | string[] | undefined>; bodySize: number }[] = [];
+    const pushServer = https.createServer(
+      { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) },
+      (req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          receivedPushes.push({
+            headers: req.headers,
+            bodySize: Buffer.concat(chunks).length,
+          });
+          res.writeHead(201);
+          res.end();
+        });
+      },
+    );
+
+    await new Promise<void>((resolve) => pushServer.listen(0, '127.0.0.1', resolve));
+    const pushPort = (pushServer.address() as net.AddressInfo).port;
+
+    const vapidKeys = webpush.generateVAPIDKeys();
+    const prevPub = env.vapidPublicKey;
+    const prevPriv = env.vapidPrivateKey;
+    const prevCron = env.cronSecret;
+    const prevTlsReject = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+
+    env.vapidPublicKey = vapidKeys.publicKey;
+    env.vapidPrivateKey = vapidKeys.privateKey;
+    env.cronSecret = 'test-cron-secret-xyz';
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+
+    try {
+      // Generate real client P-256 ECDH subscription keys
+      const clientECDH = crypto.createECDH('prime256v1');
+      clientECDH.generateKeys();
+      const p256dh = clientECDH.getPublicKey('base64url');
+      const auth = crypto.randomBytes(16).toString('base64url');
+
+      const subRes = await agentA.post('/api/notifications/subscribe').send({
+        endpoint: `https://127.0.0.1:${pushPort}/push/sub-1`,
+        keys: { p256dh, auth },
+      });
+      expect(subRes.status).toBe(201);
+
+      // Set Night Meal (not yet completed today) reminder to current local HH:MM
+      const mealMonth = await agentA.get('/api/tracking/meal/month?year=2026&month=12');
+      const nightCol = mealMonth.body.columns.find((c: { name: string }) => c.name === 'Night Meal');
+      const noonCol = mealMonth.body.columns.find((c: { name: string }) => c.name === 'Noon Meal');
+      const localParts = getLocalDateParts('Asia/Kolkata');
+
+      await agentA.patch(`/api/tracking/columns/${nightCol.id}`).send({
+        reminderTime: localParts.hhmm,
+        notificationEnabled: true,
+      });
+      // Also set Noon Meal (already completed today) to test skip-completed logic
+      await agentA.patch(`/api/tracking/columns/${noonCol.id}`).send({
+        reminderTime: localParts.hhmm,
+        notificationEnabled: true,
+      });
+
+      // First cron dispatch -> should send Night Meal (1) and skip completed Noon Meal (1)
+      const cron1 = await request(app)
+        .post('/api/cron/dispatch-notifications')
+        .set('x-cron-secret', 'test-cron-secret-xyz');
+      expect(cron1.status).toBe(200);
+      expect(cron1.body.sent).toBeGreaterThanOrEqual(1);
+      expect(cron1.body.skippedCompleted).toBeGreaterThanOrEqual(1);
+      expect(receivedPushes.length).toBeGreaterThanOrEqual(1);
+      expect(receivedPushes[0].headers['content-encoding']).toBe('aes128gcm');
+      expect(receivedPushes[0].bodySize).toBeGreaterThan(20);
+
+      const countAfterFirst = receivedPushes.length;
+
+      // Second cron dispatch same day -> deduplicated, sends 0 new notifications for Night Meal
+      const cron2 = await request(app)
+        .post('/api/cron/dispatch-notifications')
+        .set('x-cron-secret', 'test-cron-secret-xyz');
+      expect(cron2.status).toBe(200);
+      expect(receivedPushes.length).toBe(countAfterFirst);
+    } finally {
+      env.vapidPublicKey = prevPub;
+      env.vapidPrivateKey = prevPriv;
+      env.cronSecret = prevCron;
+      if (prevTlsReject === undefined) {
+        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      } else {
+        process.env.NODE_TLS_REJECT_UNAUTHORIZED = prevTlsReject;
+      }
+      pushServer.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }, 20000);
 });

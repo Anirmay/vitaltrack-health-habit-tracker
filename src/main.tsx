@@ -2,8 +2,9 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { isNativeCapacitor } from './utils/api';
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !isNativeCapacitor()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js')

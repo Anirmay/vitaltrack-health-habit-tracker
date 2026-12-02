@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Sparkles, Mail, Lock, User, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { apiRequest } from '../utils/api';
+import { apiRequest, buildApiUrl } from '../utils/api';
 import type { UserProfile } from '../types';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -89,7 +89,9 @@ export function AuthPage() {
   };
 
   const handleGoogleSignIn = () => {
-    window.location.href = `/api/auth/google/start?tz=${encodeURIComponent(detectedTz)}`;
+    window.location.href = buildApiUrl(
+      `/api/auth/google/start?tz=${encodeURIComponent(detectedTz)}`,
+    );
   };
 
   return (

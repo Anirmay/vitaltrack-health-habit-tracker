@@ -1,4 +1,35 @@
-import { enqueueOfflineMutation } from './offlineQueue';
+import { clearUserOfflineData, enqueueOfflineMutation } from './offlineQueue';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const NATIVE_TOKEN_KEY = 'vitaltrack_native_session';
+
+export function isNativeCapacitor(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+export function buildApiUrl(path: string): string {
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  return `${API_BASE_URL}${path}`;
+}
+
+export function getNativeAuthHeaders(): Record<string, string> {
+  if (!isNativeCapacitor()) return {};
+  const token = localStorage.getItem(NATIVE_TOKEN_KEY);
+  const headers: Record<string, string> = { 'x-client-platform': 'native' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+export function setNativeSessionToken(token?: string | null): void {
+  if (!isNativeCapacitor()) return;
+  if (token) {
+    localStorage.setItem(NATIVE_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(NATIVE_TOKEN_KEY);
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -18,17 +49,23 @@ export async function apiRequest<T = unknown>(
   const { queueOffline, headers, ...rest } = options;
 
   try {
-    const res = await fetch(url, {
+    const res = await fetch(buildApiUrl(url), {
       ...rest,
       credentials: 'include',
       headers: {
         ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
+        ...getNativeAuthHeaders(),
         ...(headers || {}),
       },
     });
 
     const isJson = res.headers.get('content-type')?.includes('application/json');
     const data = isJson ? await res.json() : null;
+
+    if (res.status === 401) {
+      setNativeSessionToken(null);
+      await clearUserOfflineData();
+    }
 
     if (!res.ok) {
       throw new ApiError(
@@ -38,11 +75,14 @@ export async function apiRequest<T = unknown>(
       );
     }
 
+    if (data && typeof data === 'object' && 'sessionToken' in data && typeof data.sessionToken === 'string') {
+      setNativeSessionToken(data.sessionToken);
+    }
+
     return data as T;
   } catch (err) {
     if (err instanceof ApiError) throw err;
 
-    // Network failure (offline)
     if (queueOffline && rest.method && rest.body) {
       await enqueueOfflineMutation({
         url,

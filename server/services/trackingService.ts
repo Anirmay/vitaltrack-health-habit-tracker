@@ -445,6 +445,7 @@ export async function updateColumn(
     notificationLevel?: 'normal' | 'hard';
     soundUri?: string | null;
     soundName?: string | null;
+    playInSilent?: boolean | null;
     displayOrder?: number;
     isArchived?: boolean;
   },
@@ -461,6 +462,7 @@ export async function updateColumn(
   const hasArchivedField = input.isArchived !== undefined;
   const hasSoundUriField = input.soundUri !== undefined;
   const hasSoundNameField = input.soundName !== undefined;
+  const hasPlayInSilentField = input.playInSilent !== undefined;
 
   const updated = await query<{
     id: string;
@@ -473,6 +475,7 @@ export async function updateColumn(
     notification_level: 'normal' | 'hard';
     sound_uri: string | null;
     sound_name: string | null;
+    play_in_silent: boolean | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
@@ -484,6 +487,7 @@ export async function updateColumn(
          notification_level = COALESCE($6, notification_level),
          sound_uri = CASE WHEN $7::boolean THEN $8 ELSE sound_uri END,
          sound_name = CASE WHEN $9::boolean THEN $10 ELSE sound_name END,
+         play_in_silent = CASE WHEN $16::boolean THEN $17 ELSE play_in_silent END,
          display_order = COALESCE($11, display_order),
          is_archived = COALESCE($12, is_archived),
          archived_at = CASE
@@ -495,7 +499,7 @@ export async function updateColumn(
          version = tracking_columns.version + 1
      WHERE id = $14 AND user_id = $15
      RETURNING id, category, name, color, display_order, reminder_time, notification_enabled,
-               notification_level, sound_uri, sound_name, is_default, is_archived`,
+               notification_level, sound_uri, sound_name, play_in_silent, is_default, is_archived`,
     [
       input.name?.trim() ?? null,
       input.color ?? null,
@@ -512,6 +516,8 @@ export async function updateColumn(
       hasArchivedField,
       columnId,
       userId,
+      hasPlayInSilentField,
+      input.playInSilent ?? null,
     ],
   );
 

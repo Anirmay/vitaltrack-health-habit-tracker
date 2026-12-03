@@ -85,7 +85,7 @@ export async function encryptBackupSnapshot(
     format: 'vitaltrack-backup',
     schemaVersion: 2,
     exportedAt: new Date().toISOString(),
-    appVersion: '2.0.1',
+    appVersion: '2.0.2',
     encrypted: true,
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
@@ -163,7 +163,7 @@ export async function exportCompleteBackup(
       format: 'vitaltrack-backup',
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      appVersion: '2.0.1',
+      appVersion: '2.0.2',
       encrypted: false,
       snapshot,
     };
@@ -217,7 +217,7 @@ export async function exportCompleteBackup(
     format: 'vitaltrack-backup',
     schemaVersion: 2,
     exportedAt: new Date().toISOString(),
-    appVersion: '2.0.1',
+    appVersion: '2.0.2',
     encrypted: false,
     snapshot,
     mediaManifest: manifest,
@@ -256,7 +256,7 @@ export async function exportCategoryData(
       return { fileName };
     }
     const header =
-      'id,title,description,startDate,reminderTime,notificationLevel,repeatType,enabled';
+      'id,title,description,startDate,reminderTime,notificationLevel,repeatType,repeatDates,enabled';
     const rows = snapshot.reminders.map((r) =>
       [
         r.id,
@@ -266,6 +266,7 @@ export async function exportCategoryData(
         r.reminderTime,
         r.notificationLevel,
         r.repeatType,
+        (r.repeatDates || []).join(';'),
         r.enabled,
       ]
         .map(escapeCsv)

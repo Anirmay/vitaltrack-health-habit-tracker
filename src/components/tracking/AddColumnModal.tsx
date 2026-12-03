@@ -158,7 +158,7 @@ export function AddColumnModal({ open, onClose, onCreate }: AddColumnModalProps)
           </div>
 
           <SoundSelector
-            label="Custom Sound"
+            label={notificationLevel === 'hard' ? 'Custom Alarm Sound' : 'Custom Notification Sound'}
             level={notificationLevel}
             valueUri={soundUri}
             valueName={soundName}

@@ -9,7 +9,8 @@ export type RepeatType =
   | 'weekly'
   | 'monthly'
   | 'yearly'
-  | 'custom';
+  | 'custom'
+  | 'dates';
 
 export interface UserProfile {
   id: string;
@@ -33,6 +34,8 @@ export interface ExtendedPreferences {
   normalSoundName: string;
   hardSoundUri: string | null;
   hardSoundName: string;
+  normalPlayInSilent: boolean;
+  hardPlayInSilent: boolean;
   reminderVolume: number;
   vibrationEnabled: boolean;
   vibrationPattern: 'default' | 'short' | 'double' | 'urgent' | 'heartbeat';
@@ -63,6 +66,8 @@ export const DEFAULT_EXTENDED_PREFS: ExtendedPreferences = {
   normalSoundName: 'System Default',
   hardSoundUri: 'builtin:vital_alarm',
   hardSoundName: 'VitalTrack Alarm',
+  normalPlayInSilent: false,
+  hardPlayInSilent: false,
   reminderVolume: 85,
   vibrationEnabled: true,
   vibrationPattern: 'default',
@@ -97,6 +102,7 @@ export interface TrackingColumn {
   notificationLevel?: NotificationLevel;
   soundUri?: string | null;
   soundName?: string | null;
+  playInSilent?: boolean | null;
   isDefault: boolean;
   isArchived: boolean;
   isDeleted?: boolean;
@@ -187,13 +193,18 @@ export interface ReminderItem {
   notificationLevel: NotificationLevel;
   repeatType: RepeatType;
   repeatWeekdays: number[] | null;
+  repeatDates?: string[] | null;
   repeatIntervalDays: number | null;
   repeatUntilDate: string | null;
   soundUri: string | null;
   soundName: string | null;
   vibrationEnabled: boolean;
+  playInSilent?: boolean | null;
   wallpaperType: 'gradient' | 'solid' | 'image' | null;
   wallpaperValue: string | null;
+  wallpaperBrightness?: number | null;
+  wallpaperBlur?: number | null;
+  wallpaperOverlay?: number | null;
   enabled: boolean;
   isDeleted?: boolean;
   version?: number;

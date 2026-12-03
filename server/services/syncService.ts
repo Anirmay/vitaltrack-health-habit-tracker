@@ -21,6 +21,7 @@ export interface SyncPushPayload {
     notificationLevel: 'normal' | 'hard';
     soundUri: string | null;
     soundName: string | null;
+    playInSilent?: boolean | null;
     isDefault: boolean;
     isArchived: boolean;
     isDeleted: boolean;
@@ -53,13 +54,18 @@ export interface SyncPushPayload {
     notificationLevel: 'normal' | 'hard';
     repeatType: string;
     repeatWeekdays: number[] | null;
+    repeatDates?: string[] | null;
     repeatIntervalDays: number | null;
     repeatUntilDate: string | null;
     soundUri: string | null;
     soundName: string | null;
     vibrationEnabled: boolean;
+    playInSilent?: boolean | null;
     wallpaperType: string | null;
     wallpaperValue: string | null;
+    wallpaperBrightness?: number | null;
+    wallpaperBlur?: number | null;
+    wallpaperOverlay?: number | null;
     enabled: boolean;
     isDeleted: boolean;
     createdAt?: string;
@@ -106,7 +112,7 @@ export async function pullFullUserSnapshot(userId: string) {
   const columns = (
     await query(
       `SELECT id, category, name, color, display_order, reminder_time, notification_enabled,
-              notification_level, sound_uri, sound_name, is_default, is_archived, is_deleted,
+              notification_level, sound_uri, sound_name, play_in_silent, is_default, is_archived, is_deleted,
               updated_at, version
        FROM tracking_columns
        WHERE user_id = $1
@@ -124,6 +130,7 @@ export async function pullFullUserSnapshot(userId: string) {
     notificationLevel: c.notification_level || 'normal',
     soundUri: c.sound_uri || null,
     soundName: c.sound_name || null,
+    playInSilent: c.play_in_silent ?? null,
     isDefault: c.is_default,
     isArchived: c.is_archived,
     isDeleted: Boolean(c.is_deleted),
@@ -165,8 +172,9 @@ export async function pullFullUserSnapshot(userId: string) {
   const reminders = (
     await query(
       `SELECT id, title, description, start_date, reminder_time, notification_level,
-              repeat_type, repeat_weekdays, repeat_interval_days, repeat_until_date,
-              sound_uri, sound_name, vibration_enabled, wallpaper_type, wallpaper_value,
+              repeat_type, repeat_weekdays, repeat_dates, repeat_interval_days, repeat_until_date,
+              sound_uri, sound_name, vibration_enabled, play_in_silent, wallpaper_type, wallpaper_value,
+              wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
               enabled, is_deleted, version, created_at, updated_at
        FROM independent_reminders WHERE user_id = $1`,
       [userId],
@@ -180,13 +188,18 @@ export async function pullFullUserSnapshot(userId: string) {
     notificationLevel: r.notification_level,
     repeatType: r.repeat_type,
     repeatWeekdays: r.repeat_weekdays,
+    repeatDates: r.repeat_dates ?? null,
     repeatIntervalDays: r.repeat_interval_days,
     repeatUntilDate: r.repeat_until_date,
     soundUri: r.sound_uri,
     soundName: r.sound_name,
     vibrationEnabled: r.vibration_enabled,
+    playInSilent: r.play_in_silent ?? null,
     wallpaperType: r.wallpaper_type,
     wallpaperValue: r.wallpaper_value,
+    wallpaperBrightness: r.wallpaper_brightness ?? null,
+    wallpaperBlur: r.wallpaper_blur ?? null,
+    wallpaperOverlay: r.wallpaper_overlay ?? null,
     enabled: r.enabled,
     isDeleted: r.is_deleted,
     version: r.version,
@@ -224,6 +237,8 @@ export async function pullFullUserSnapshot(userId: string) {
       normalSoundName: p.normal_sound_name || 'System Default',
       hardSoundUri: p.hard_sound_uri || null,
       hardSoundName: p.hard_sound_name || 'VitalTrack Alarm',
+      normalPlayInSilent: p.normal_play_in_silent ?? false,
+      hardPlayInSilent: p.hard_play_in_silent ?? false,
       reminderVolume: p.reminder_volume ?? 85,
       vibrationEnabled: p.vibration_enabled ?? true,
       vibrationPattern: p.vibration_pattern || 'default',
@@ -276,6 +291,8 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
              normal_sound_name = COALESCE($12, normal_sound_name),
              hard_sound_uri = COALESCE($13, hard_sound_uri),
              hard_sound_name = COALESCE($14, hard_sound_name),
+             normal_play_in_silent = COALESCE($34, normal_play_in_silent),
+             hard_play_in_silent = COALESCE($35, hard_play_in_silent),
              reminder_volume = COALESCE($15, reminder_volume),
              vibration_enabled = COALESCE($16, vibration_enabled),
              vibration_pattern = COALESCE($17, vibration_pattern),
@@ -331,6 +348,8 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
           p.syncIncludeReminders ?? null,
           p.syncIncludeWallpapers ?? null,
           p.syncIncludePrefs ?? null,
+          p.normalPlayInSilent ?? null,
+          p.hardPlayInSilent ?? null,
         ],
       );
       appliedCount += res.rowCount || 0;
@@ -365,10 +384,10 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
         const res = await client.query(
           `INSERT INTO tracking_columns (
              id, user_id, category, name, color, display_order, reminder_time,
-             notification_enabled, notification_level, sound_uri, sound_name,
+             notification_enabled, notification_level, sound_uri, sound_name, play_in_silent,
              is_default, is_archived, is_deleted, updated_at, version
            )
-           VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16)
+           VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::timestamptz, $17)
            ON CONFLICT (id) DO UPDATE
              SET name = EXCLUDED.name,
                  color = EXCLUDED.color,
@@ -378,6 +397,7 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
                  notification_level = EXCLUDED.notification_level,
                  sound_uri = EXCLUDED.sound_uri,
                  sound_name = EXCLUDED.sound_name,
+                 play_in_silent = EXCLUDED.play_in_silent,
                  is_archived = EXCLUDED.is_archived,
                  is_deleted = EXCLUDED.is_deleted,
                  updated_at = EXCLUDED.updated_at,
@@ -396,6 +416,7 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
             col.notificationLevel || 'normal',
             col.soundUri,
             col.soundName,
+            col.playInSilent ?? null,
             col.isDefault,
             col.isArchived,
             col.isDeleted,
@@ -463,15 +484,17 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
         const res = await client.query(
           `INSERT INTO independent_reminders (
              id, user_id, title, description, start_date, reminder_time, notification_level,
-             repeat_type, repeat_weekdays, repeat_interval_days, repeat_until_date,
-             sound_uri, sound_name, vibration_enabled, wallpaper_type, wallpaper_value,
+             repeat_type, repeat_weekdays, repeat_dates, repeat_interval_days, repeat_until_date,
+             sound_uri, sound_name, vibration_enabled, play_in_silent, wallpaper_type, wallpaper_value,
+             wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
              enabled, is_deleted, version, updated_at
            )
            VALUES (
              $1::uuid, $2, $3, $4, $5::date, $6, $7,
-             $8, $9::jsonb, $10, $11::date,
-             $12, $13, $14, $15, $16,
-             $17, $18, $19, $20::timestamptz
+             $8, $9::jsonb, $10::jsonb, $11, $12::date,
+             $13, $14, $15, $16, $17, $18,
+             $19, $20, $21,
+             $22, $23, $24, $25::timestamptz
            )
            ON CONFLICT (id) DO UPDATE
              SET title = EXCLUDED.title,
@@ -481,13 +504,18 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
                  notification_level = EXCLUDED.notification_level,
                  repeat_type = EXCLUDED.repeat_type,
                  repeat_weekdays = EXCLUDED.repeat_weekdays,
+                 repeat_dates = EXCLUDED.repeat_dates,
                  repeat_interval_days = EXCLUDED.repeat_interval_days,
                  repeat_until_date = EXCLUDED.repeat_until_date,
                  sound_uri = EXCLUDED.sound_uri,
                  sound_name = EXCLUDED.sound_name,
                  vibration_enabled = EXCLUDED.vibration_enabled,
+                 play_in_silent = EXCLUDED.play_in_silent,
                  wallpaper_type = EXCLUDED.wallpaper_type,
                  wallpaper_value = EXCLUDED.wallpaper_value,
+                 wallpaper_brightness = EXCLUDED.wallpaper_brightness,
+                 wallpaper_blur = EXCLUDED.wallpaper_blur,
+                 wallpaper_overlay = EXCLUDED.wallpaper_overlay,
                  enabled = EXCLUDED.enabled,
                  is_deleted = EXCLUDED.is_deleted,
                  version = EXCLUDED.version,
@@ -504,13 +532,18 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
             rem.notificationLevel,
             rem.repeatType,
             rem.repeatWeekdays ? JSON.stringify(rem.repeatWeekdays) : null,
+            rem.repeatDates ? JSON.stringify(rem.repeatDates) : null,
             rem.repeatIntervalDays,
             rem.repeatUntilDate,
             rem.soundUri,
             rem.soundName,
             rem.vibrationEnabled,
+            rem.playInSilent ?? null,
             rem.wallpaperType,
             rem.wallpaperValue,
+            rem.wallpaperBrightness ?? null,
+            rem.wallpaperBlur ?? null,
+            rem.wallpaperOverlay ?? null,
             rem.enabled,
             rem.isDeleted,
             rem.version || 1,

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useRegisterBackHandler } from '../../utils/backNavigation';
 
 interface ModalProps {
   open: boolean;
@@ -19,6 +20,8 @@ export function Modal({
   children,
   maxWidthClass = 'sm:max-w-md',
 }: ModalProps) {
+  useRegisterBackHandler(open, onClose);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {

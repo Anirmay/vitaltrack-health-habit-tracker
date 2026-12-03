@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { clearSavedRouteScrollPosition, isMainTabPath } from '../../utils/backNavigation';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -75,6 +76,9 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
               key={item.to}
               to={item.to}
               end={item.to === '/'}
+              onClick={() => {
+                if (isMainTabPath(item.to)) clearSavedRouteScrollPosition(item.to);
+              }}
               title={collapsed ? item.label : undefined}
               className={({ isActive }) =>
                 `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${

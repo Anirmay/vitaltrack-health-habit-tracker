@@ -2,7 +2,12 @@ import { registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { isNativeCapacitor } from './api';
 import { getExtendedPreferences } from './localDb';
-import { SoundPicker, VitalTrackAlarmBridge } from './nativePlugins';
+import {
+  type AlarmDiagnosticEntry,
+  type AlarmDiagnosticLogRow,
+  SoundPicker,
+  VitalTrackAlarmBridge,
+} from './nativePlugins';
 
 interface BatteryOptimizationPluginInterface {
   isIgnoringBatteryOptimizations(): Promise<{ ignoring: boolean }>;
@@ -19,7 +24,14 @@ export interface LocalReminderDiagnostics {
   exactAlarmStatus: string;
   fullScreenIntentGranted: boolean;
   ignoringBatteryOptimizations: boolean;
+  ringerMode: 'normal' | 'vibrate' | 'silent';
+  dndFilter: number;
+  dndPolicyAccess: boolean;
   pendingCount: number;
+  entries?: AlarmDiagnosticEntry[];
+  logs?: AlarmDiagnosticLogRow[];
+  androidSdk?: number;
+  deviceModel?: string;
 }
 
 export function makeNotificationId(columnId: string, dayOffset = 0): number {
@@ -38,7 +50,7 @@ export function updateCachedTaskCompletion(
   _recordDate: string,
   _completed: boolean,
 ): void {
-  // Maintained cleanly via SQLite daily_records + VitalTrackAlarmBridge.rescheduleAll
+  // Maintained via SQLite daily_records + VitalTrackAlarmBridge.rescheduleAll
 }
 
 export async function syncAndroidLocalReminders(
@@ -50,7 +62,6 @@ export async function syncAndroidLocalReminders(
   }
 
   try {
-    // Cancel any leftover v1 Capacitor LocalNotifications schedules to avoid duplicates with v2 native scheduler
     try {
       const pending = await LocalNotifications.getPending();
       if (pending.notifications.length > 0) {
@@ -69,7 +80,9 @@ export async function syncAndroidLocalReminders(
   }
 }
 
-export async function getLocalReminderDiagnostics(): Promise<LocalReminderDiagnostics> {
+export async function getLocalReminderDiagnostics(
+  userId?: string,
+): Promise<LocalReminderDiagnostics> {
   if (!isNativeCapacitor()) {
     return {
       supported: false,
@@ -77,7 +90,12 @@ export async function getLocalReminderDiagnostics(): Promise<LocalReminderDiagno
       exactAlarmStatus: 'unsupported',
       fullScreenIntentGranted: true,
       ignoringBatteryOptimizations: true,
+      ringerMode: 'normal',
+      dndFilter: 1,
+      dndPolicyAccess: false,
       pendingCount: 0,
+      entries: [],
+      logs: [],
     };
   }
 
@@ -91,10 +109,16 @@ export async function getLocalReminderDiagnostics(): Promise<LocalReminderDiagno
   }
 
   let fullScreenIntentGranted = true;
+  let ringerMode: 'normal' | 'vibrate' | 'silent' = 'normal';
+  let dndFilter = 1;
+  let dndPolicyAccess = false;
   try {
     const nativeStatus = await SoundPicker.getPermissionStatus();
     fullScreenIntentGranted = nativeStatus.fullScreenIntentGranted;
-    if (!nativeStatus.exactAlarmGranted) exactAlarmStatus = 'denied';
+    exactAlarmStatus = nativeStatus.exactAlarmGranted ? 'granted' : 'denied';
+    ringerMode = nativeStatus.ringerMode || 'normal';
+    dndFilter = nativeStatus.dndFilter ?? 1;
+    dndPolicyAccess = Boolean(nativeStatus.dndPolicyAccess);
   } catch {
     fullScreenIntentGranted = true;
   }
@@ -107,13 +131,38 @@ export async function getLocalReminderDiagnostics(): Promise<LocalReminderDiagno
     ignoringBatteryOptimizations = false;
   }
 
+  let entries: AlarmDiagnosticEntry[] = [];
+  let logs: AlarmDiagnosticLogRow[] = [];
+  let androidSdk: number | undefined;
+  let deviceModel: string | undefined;
+  if (userId) {
+    try {
+      const diag = await VitalTrackAlarmBridge.getDiagnostics({ userId });
+      entries = diag.entries || [];
+      logs = diag.logs || [];
+      androidSdk = diag.androidSdk;
+      deviceModel = diag.deviceModel;
+    } catch {
+      // ignore
+    }
+  }
+
+  const pendingCount = entries.filter((e) => e.schedule_status.startsWith('scheduled')).length;
+
   return {
     supported: true,
     notificationPermission: perm.display,
     exactAlarmStatus,
     fullScreenIntentGranted,
     ignoringBatteryOptimizations,
-    pendingCount: 0,
+    ringerMode,
+    dndFilter,
+    dndPolicyAccess,
+    pendingCount,
+    entries,
+    logs,
+    androidSdk,
+    deviceModel,
   };
 }
 
@@ -136,6 +185,11 @@ export async function openBatteryOptimizationSettings(): Promise<void> {
 export async function openFullScreenIntentSettings(): Promise<void> {
   if (!isNativeCapacitor()) return;
   await SoundPicker.openFullScreenIntentSettings();
+}
+
+export async function openDndPolicySettings(): Promise<void> {
+  if (!isNativeCapacitor()) return;
+  await SoundPicker.openDndSettings();
 }
 
 export async function triggerTestReminderPreview(
@@ -162,8 +216,12 @@ export async function triggerTestReminderPreview(
         ? 'Full-screen alarm overlay with Complete, Dismiss, and adjustable Snooze.'
         : 'Standard notification alert with Complete, Dismiss, and Snooze quick actions.',
     soundUri: (level === 'hard' ? ext.hardSoundUri : ext.normalSoundUri) || undefined,
+    playInSilent: level === 'hard' ? ext.hardPlayInSilent : ext.normalPlayInSilent,
     wallpaperType: ext.wallpaperType,
     wallpaperValue: ext.wallpaperValue,
+    wallpaperBrightness: ext.wallpaperBrightness,
+    wallpaperBlur: ext.wallpaperBlur,
+    wallpaperOverlay: ext.wallpaperOverlay,
   });
 }
 

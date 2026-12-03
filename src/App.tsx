@@ -2,17 +2,20 @@ import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { ThemeProvider } from './context/ThemeContext';
-import { ToastProvider } from './context/ToastContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ClockProvider } from './context/ClockContext';
 import { AppShell } from './components/layout/AppShell';
 import { AuthPage } from './pages/AuthPage';
 import { isNativeCapacitor } from './utils/api';
 import {
-  requestNativeLocalPermissions,
-  syncAndroidLocalReminders,
-  updateCachedTaskCompletion,
-} from './utils/localReminders';
+  clearSavedRouteScrollPosition,
+  consumeTopModalBackHandler,
+  getSavedRouteScrollPosition,
+  isMainTabPath,
+  saveRouteScrollPosition,
+} from './utils/backNavigation';
+import { VitalTrackAlarmBridge } from './utils/nativePlugins';
 
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
@@ -154,11 +157,100 @@ function NativeAlarmSync() {
   return null;
 }
 
-function ScrollToTop() {
+import {
+  requestNativeLocalPermissions,
+  syncAndroidLocalReminders,
+  updateCachedTaskCompletion,
+} from './utils/localReminders';
+
+function BackNavigationController() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const { showToast } = useToast();
+  const prevPathRef = React.useRef(pathname);
+  const stackRef = React.useRef<string[]>([]);
+  const goingBackRef = React.useRef(false);
+  const lastExitPressRef = React.useRef(0);
+
+  // Track route changes to preserve scroll on main/secondary pages & build clean return stack
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    const prevPath = prevPathRef.current;
+    if (prevPath !== pathname) {
+      if (!goingBackRef.current && !isMainTabPath(pathname)) {
+        // Navigating forward into a secondary page: remember origin + scrollY
+        stackRef.current.push(prevPath);
+      } else if (isMainTabPath(pathname) && !goingBackRef.current) {
+        // Switched to a main tab via BottomNav/Sidebar: clear any old return stack
+        stackRef.current = [];
+      }
+
+      if (goingBackRef.current) {
+        goingBackRef.current = false;
+        const savedY = getSavedRouteScrollPosition(pathname) ?? 0;
+        clearSavedRouteScrollPosition(pathname);
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: savedY, left: 0, behavior: 'auto' });
+          document.documentElement.scrollTop = savedY;
+        });
+      } else {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+        document.documentElement.scrollTop = 0;
+      }
+      prevPathRef.current = pathname;
+    }
   }, [pathname]);
+
+  // Continuously keep current route's scroll position stored while browsing so secondary->main restores accurately
+  useEffect(() => {
+    const onScroll = () => {
+      saveRouteScrollPosition(prevPathRef.current, window.scrollY || document.documentElement.scrollTop || 0);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Single native Back listener (no duplicate listeners)
+  useEffect(() => {
+    const handleBack = () => {
+      // 1. Always close topmost open modal / sheet / dialog / calendar picker first
+      if (consumeTopModalBackHandler()) {
+        return;
+      }
+
+      // 2. If on a secondary page, return to previous originating page cleanly (preserving scroll)
+      const current = prevPathRef.current;
+      if (!isMainTabPath(current) && current !== '/login' && !current.startsWith('/reset-password')) {
+        const target =
+          stackRef.current.pop() ||
+          (current.startsWith('/settings/') ? '/settings' : '/');
+        goingBackRef.current = true;
+        navigate(target, { replace: true });
+        return;
+      }
+
+      // 3. On one of the 5 main pages (or login): require 2nd press within 2 seconds to exit
+      const now = Date.now();
+      if (now - lastExitPressRef.current < 2000) {
+        lastExitPressRef.current = 0;
+        if (isNativeCapacitor()) {
+          void VitalTrackAlarmBridge.exitApp();
+        }
+      } else {
+        lastExitPressRef.current = now;
+        if (isNativeCapacitor()) {
+          void VitalTrackAlarmBridge.showNativeToast({
+            message: 'Press back again to exit.',
+          });
+        } else {
+          showToast('Press back again to exit.', 'info');
+        }
+      }
+    };
+
+    window.addEventListener('vitaltrackBackPressed', handleBack);
+    return () => window.removeEventListener('vitaltrackBackPressed', handleBack);
+  }, [navigate, showToast]);
+
   return null;
 }
 
@@ -169,7 +261,7 @@ export function App() {
         <AuthProvider>
           <ClockProvider>
             <BrowserRouter>
-              <ScrollToTop />
+              <BackNavigationController />
               <NativeAlarmSync />
               <Suspense fallback={<PageLoader />}>
                 <Routes>
@@ -195,6 +287,7 @@ export function App() {
                     <Route path="/exercise" element={<ExercisePage />} />
                     <Route path="/reminders" element={<RemindersPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
+                    <Route path="/settings/:section" element={<SettingsPage />} />
                     <Route path="/profile" element={<ProfilePage />} />
                   </Route>
                   <Route path="*" element={<Navigate to="/" replace />} />

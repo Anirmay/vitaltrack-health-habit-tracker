@@ -26,10 +26,21 @@ export interface VitalTrackDbPluginInterface {
   }>;
 }
 
+export interface SoundListItem {
+  id: string;
+  title: string;
+  uri: string;
+  source: string;
+}
+
 export interface SoundPickerPluginInterface {
-  listSounds(): Promise<{
-    builtIn: { id: string; title: string; uri: string; source: string }[];
-    system: { id: string; title: string; uri: string; source: string }[];
+  listSounds(opts?: { level?: 'normal' | 'hard' | 'all' }): Promise<{
+    builtIn: SoundListItem[];
+    system: SoundListItem[];
+    builtInNormal: SoundListItem[];
+    builtInHard: SoundListItem[];
+    systemNotification: SoundListItem[];
+    systemAlarm: SoundListItem[];
   }>;
   pickCustomAudio(): Promise<{
     cancelled?: boolean;
@@ -43,6 +54,7 @@ export interface SoundPickerPluginInterface {
     volume?: number;
     vibrationEnabled?: boolean;
     vibrationPattern?: string;
+    playInSilent?: boolean;
   }): Promise<void>;
   stopPreview(): Promise<void>;
   openChannelSettings(opts: {
@@ -50,13 +62,18 @@ export interface SoundPickerPluginInterface {
     soundUri?: string;
     vibrationEnabled?: boolean;
     vibrationPattern?: string;
+    playInSilent?: boolean;
   }): Promise<void>;
   getPermissionStatus(): Promise<{
     notificationsEnabled: boolean;
     exactAlarmGranted: boolean;
     fullScreenIntentGranted: boolean;
+    ringerMode?: 'normal' | 'vibrate' | 'silent';
+    dndFilter?: number;
+    dndPolicyAccess?: boolean;
   }>;
   openFullScreenIntentSettings(): Promise<void>;
+  openDndSettings(): Promise<void>;
 }
 
 export interface WallpaperPluginInterface {
@@ -89,6 +106,33 @@ export interface BackupSharePluginInterface {
   }): Promise<{ ok: boolean; uri?: string }>;
 }
 
+export interface AlarmDiagnosticEntry {
+  target_key: string;
+  source_type: 'task' | 'reminder';
+  source_id: string;
+  title: string;
+  level: 'normal' | 'hard';
+  next_trigger_date: string | null;
+  next_trigger_time: string | null;
+  next_trigger_ms: number | null;
+  repeat_type: string | null;
+  sound_name: string | null;
+  schedule_status: string;
+  last_triggered_at: string | null;
+  last_result: string | null;
+  failure_reason: string | null;
+  updated_at: string;
+}
+
+export interface AlarmDiagnosticLogRow {
+  event_time: string;
+  event_type: string;
+  source_type: string | null;
+  level: string | null;
+  status: string | null;
+  detail: string | null;
+}
+
 export interface VitalTrackAlarmBridgeInterface {
   rescheduleAll(opts?: { userId?: string }): Promise<{ ok: boolean }>;
   triggerTestReminder(opts: {
@@ -97,9 +141,21 @@ export interface VitalTrackAlarmBridgeInterface {
     title?: string;
     description?: string;
     soundUri?: string;
+    playInSilent?: boolean;
     wallpaperType?: string;
     wallpaperValue?: string;
+    wallpaperBrightness?: number;
+    wallpaperBlur?: number;
+    wallpaperOverlay?: number;
   }): Promise<void>;
+  getDiagnostics(opts: { userId: string }): Promise<{
+    entries: AlarmDiagnosticEntry[];
+    logs: AlarmDiagnosticLogRow[];
+    androidSdk: number;
+    deviceModel: string;
+  }>;
+  showNativeToast(opts: { message: string }): Promise<void>;
+  exitApp(): Promise<void>;
 }
 
 export const VitalTrackDb = registerPlugin<VitalTrackDbPluginInterface>('VitalTrackDb');

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Volume2,
   Play,
@@ -8,17 +8,22 @@ import {
   Sliders,
   Sparkles,
   Check,
+  Trash2,
 } from 'lucide-react';
-import type { ExtendedPreferences, NotificationLevel, SoundOption } from '../../types';
+import type { NotificationLevel, SoundOption } from '../../types';
 import { isNativeCapacitor } from '../../utils/api';
 import { SoundPicker, Wallpaper } from '../../utils/nativePlugins';
 
-export const BUILTIN_SOUNDS: SoundOption[] = [
-  { id: 'system_default', title: 'System Default', uri: 'system_default', source: 'builtin' },
+export const BUILTIN_NORMAL_SOUNDS: SoundOption[] = [
+  { id: 'system_default', title: 'Default Notification Sound', uri: 'system_default', source: 'builtin' },
   { id: 'vital_chime', title: 'VitalTrack Chime', uri: 'builtin:vital_chime', source: 'builtin' },
   { id: 'vital_pulse', title: 'VitalTrack Pulse', uri: 'builtin:vital_pulse', source: 'builtin' },
-  { id: 'vital_alarm', title: 'VitalTrack Alarm', uri: 'builtin:vital_alarm', source: 'builtin' },
   { id: 'silent', title: 'Silent', uri: 'silent', source: 'builtin' },
+];
+
+export const BUILTIN_HARD_SOUNDS: SoundOption[] = [
+  { id: 'system_default', title: 'Default Alarm Sound', uri: 'system_default', source: 'builtin' },
+  { id: 'vital_alarm', title: 'VitalTrack Alarm', uri: 'builtin:vital_alarm', source: 'builtin' },
 ];
 
 export const WALLPAPER_GRADIENTS: {
@@ -69,6 +74,7 @@ interface SoundSelectorProps {
   volume?: number;
   vibrationEnabled?: boolean;
   vibrationPattern?: string;
+  playInSilent?: boolean;
   onChange: (uri: string | null, name: string | null) => void;
 }
 
@@ -81,23 +87,65 @@ export function SoundSelector({
   volume = 85,
   vibrationEnabled = true,
   vibrationPattern = 'default',
+  playInSilent = false,
   onChange,
 }: SoundSelectorProps) {
   const [systemSounds, setSystemSounds] = useState<SoundOption[]>([]);
   const [playing, setPlaying] = useState(false);
+  const prevLevelRef = useRef<NotificationLevel>(level);
 
   useEffect(() => {
     if (!isNativeCapacitor()) return;
-    SoundPicker.listSounds()
-      .then((res) => setSystemSounds(res.system || []))
+    SoundPicker.listSounds({ level })
+      .then((res) => {
+        const list = level === 'hard' ? res.systemAlarm || res.system : res.systemNotification || res.system;
+        setSystemSounds(list || []);
+      })
       .catch(() => {});
-  }, []);
+  }, [level]);
+
+  // Automatically reset level-incompatible sounds when user switches between Normal <-> Hard
+  useEffect(() => {
+    if (prevLevelRef.current === level) return;
+    prevLevelRef.current = level;
+
+    if (isNativeCapacitor()) {
+      SoundPicker.stopPreview().catch(() => {});
+    }
+    setPlaying(false);
+
+    if (!valueUri || valueUri === '__inherit__') return;
+    const isCustomFile = valueUri.startsWith('file://') || valueUri.startsWith('sounds/') || valueUri.startsWith('local://');
+    if (isCustomFile || valueUri === 'system_default') return;
+
+    const validBuiltins = level === 'hard' ? BUILTIN_HARD_SOUNDS : BUILTIN_NORMAL_SOUNDS;
+    const matchesBuiltin = validBuiltins.some((s) => s.uri === valueUri);
+    if (!matchesBuiltin) {
+      if (allowInheritDefault) {
+        onChange(null, null);
+      } else {
+        onChange(
+          level === 'hard' ? 'builtin:vital_alarm' : 'system_default',
+          level === 'hard' ? 'VitalTrack Alarm' : 'Default Notification Sound',
+        );
+      }
+    }
+  }, [level, valueUri, allowInheritDefault, onChange]);
+
+  const builtInForLevel = level === 'hard' ? BUILTIN_HARD_SOUNDS : BUILTIN_NORMAL_SOUNDS;
 
   const allOptions: SoundOption[] = [
     ...(allowInheritDefault
-      ? [{ id: '__inherit__', title: `Default (${level === 'hard' ? 'Hard' : 'Normal'} Level Sound)`, uri: '__inherit__', source: 'default' }]
+      ? [
+          {
+            id: '__inherit__',
+            title: `Use Global ${level === 'hard' ? 'Hard Alarm' : 'Normal Notification'} Sound`,
+            uri: '__inherit__',
+            source: 'default',
+          },
+        ]
       : []),
-    ...BUILTIN_SOUNDS,
+    ...builtInForLevel,
     ...systemSounds,
   ];
 
@@ -166,13 +214,13 @@ export function SoundSelector({
           volume,
           vibrationEnabled,
           vibrationPattern,
+          playInSilent,
         });
       } catch {
         // ignore
       }
       setTimeout(() => setPlaying(false), 3800);
     } else {
-      // Subtle WebAudio preview fallback
       try {
         const ctx = new AudioContext();
         const osc = ctx.createOscillator();
@@ -196,9 +244,14 @@ export function SoundSelector({
 
   return (
     <div className="space-y-2">
-      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-        {label}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+          {label}
+        </label>
+        <span className="text-[10px] font-medium text-slate-400">
+          {level === 'hard' ? 'Alarm sounds only' : 'Notification sounds only'}
+        </span>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[180px]">
           <Volume2 className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -292,7 +345,7 @@ export function WallpaperPreviewCard({
         : { backgroundImage: gradientCss };
 
   return (
-    <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80 h-60 flex items-center justify-center p-4 shadow-inner">
+    <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80 h-56 flex items-center justify-center p-4 shadow-inner">
       <div
         className="absolute inset-0 transition-all"
         style={{
@@ -325,26 +378,45 @@ export function WallpaperPreviewCard({
   );
 }
 
+export interface WallpaperConfigValue {
+  wallpaperType: 'gradient' | 'solid' | 'image';
+  wallpaperValue: string;
+  wallpaperBrightness: number;
+  wallpaperBlur: number;
+  wallpaperOverlay: number;
+}
+
 export function WallpaperAppearanceEditor({
   prefs,
+  allowUseGlobal = false,
+  usingGlobal = false,
+  previewTitle,
+  previewTime,
+  onUseGlobalChange,
   onChange,
   onReset,
 }: {
-  prefs: ExtendedPreferences;
-  onChange: (patch: Partial<ExtendedPreferences>) => void;
+  prefs: WallpaperConfigValue;
+  allowUseGlobal?: boolean;
+  usingGlobal?: boolean;
+  previewTitle?: string;
+  previewTime?: string;
+  onUseGlobalChange?: (useGlobal: boolean) => void;
+  onChange: (patch: Partial<WallpaperConfigValue>) => void;
   onReset: () => void;
 }) {
   const handlePickGallery = async () => {
     if (!isNativeCapacitor()) {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/*';
+      input.accept = 'image/png,image/jpeg,image/jpg,image/webp,image/*';
       input.onchange = () => {
         const f = input.files?.[0];
         if (!f) return;
         const reader = new FileReader();
         reader.onload = () => {
           if (typeof reader.result === 'string') {
+            onUseGlobalChange?.(false);
             onChange({ wallpaperType: 'image', wallpaperValue: reader.result });
           }
         };
@@ -357,6 +429,7 @@ export function WallpaperAppearanceEditor({
     try {
       const res = await Wallpaper.pickWallpaperImage();
       if (!res.cancelled && res.uri) {
+        onUseGlobalChange?.(false);
         onChange({ wallpaperType: 'image', wallpaperValue: res.uri });
       }
     } catch {
@@ -366,137 +439,178 @@ export function WallpaperAppearanceEditor({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-        <WallpaperPreviewCard
-          wallpaperType={prefs.wallpaperType}
-          wallpaperValue={prefs.wallpaperValue}
-          brightness={prefs.wallpaperBrightness}
-          blur={prefs.wallpaperBlur}
-          overlay={prefs.wallpaperOverlay}
-        />
-
-        <div className="space-y-3">
-          <div>
-            <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
-              Built-in Gradients & Themes
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {WALLPAPER_GRADIENTS.map((g) => {
-                const active =
-                  prefs.wallpaperType === 'gradient' && prefs.wallpaperValue === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => onChange({ wallpaperType: 'gradient', wallpaperValue: g.id })}
-                    className={`relative h-12 rounded-xl border text-[10px] font-semibold text-white flex items-end p-1.5 overflow-hidden transition-all ${
-                      active
-                        ? 'border-violet-400 ring-2 ring-violet-500/50'
-                        : 'border-slate-300 dark:border-slate-700'
-                    }`}
-                    style={{ backgroundImage: g.css }}
-                  >
-                    <span className="truncate drop-shadow">{g.label}</span>
-                    {active && (
-                      <Check className="h-3.5 w-3.5 absolute top-1 right-1 text-white drop-shadow" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
-              Solid Dark Colors
-            </div>
-            <div className="flex items-center gap-2">
-              {SOLID_COLORS.map((hex) => {
-                const active = prefs.wallpaperType === 'solid' && prefs.wallpaperValue === hex;
-                return (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => onChange({ wallpaperType: 'solid', wallpaperValue: hex })}
-                    className={`h-8 w-8 rounded-full border-2 transition-transform ${
-                      active
-                        ? 'border-violet-400 scale-110'
-                        : 'border-slate-300 dark:border-slate-700'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                    aria-label={`Solid color ${hex}`}
-                  />
-                );
-              })}
-              <button
-                type="button"
-                onClick={handlePickGallery}
-                className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300"
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-                <span>Gallery Photo</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 pt-1">
-            <div>
-              <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 mb-1">
-                <span className="inline-flex items-center gap-1">
-                  <Sliders className="h-3 w-3" /> Brightness
-                </span>
-                <span>{prefs.wallpaperBrightness}%</span>
-              </div>
-              <input
-                type="range"
-                min={30}
-                max={130}
-                value={prefs.wallpaperBrightness}
-                onChange={(e) => onChange({ wallpaperBrightness: Number(e.target.value) })}
-                className="w-full accent-violet-600"
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 mb-1">
-                <span>Blur</span>
-                <span>{prefs.wallpaperBlur}</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={25}
-                value={prefs.wallpaperBlur}
-                onChange={(e) => onChange({ wallpaperBlur: Number(e.target.value) })}
-                className="w-full accent-violet-600"
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 mb-1">
-                <span>Dark Overlay Scrim</span>
-                <span>{prefs.wallpaperOverlay}%</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={85}
-                value={prefs.wallpaperOverlay}
-                onChange={(e) => onChange({ wallpaperOverlay: Number(e.target.value) })}
-                className="w-full accent-violet-600"
-              />
-            </div>
-          </div>
-
+      {allowUseGlobal && onUseGlobalChange && (
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={onReset}
-            className="text-xs font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 underline"
+            onClick={() => onUseGlobalChange(true)}
+            className={`rounded-xl border py-2 px-3 text-xs font-semibold transition-all ${
+              usingGlobal
+                ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-200'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+            }`}
           >
-            Reset to Default Wallpaper
+            Use Global Default
+          </button>
+          <button
+            type="button"
+            onClick={() => onUseGlobalChange(false)}
+            className={`rounded-xl border py-2 px-3 text-xs font-semibold transition-all ${
+              !usingGlobal
+                ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-200'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Custom Reminder Wallpaper
           </button>
         </div>
-      </div>
+      )}
+
+      {(!allowUseGlobal || !usingGlobal) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          <WallpaperPreviewCard
+            wallpaperType={prefs.wallpaperType}
+            wallpaperValue={prefs.wallpaperValue}
+            brightness={prefs.wallpaperBrightness}
+            blur={prefs.wallpaperBlur}
+            overlay={prefs.wallpaperOverlay}
+            title={previewTitle}
+            timeLabel={previewTime}
+          />
+
+          <div className="space-y-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
+                Built-in Gradients & Themes
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {WALLPAPER_GRADIENTS.map((g) => {
+                  const active =
+                    prefs.wallpaperType === 'gradient' && prefs.wallpaperValue === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => onChange({ wallpaperType: 'gradient', wallpaperValue: g.id })}
+                      className={`relative h-12 rounded-xl border text-[10px] font-semibold text-white flex items-end p-1.5 overflow-hidden transition-all ${
+                        active
+                          ? 'border-violet-400 ring-2 ring-violet-500/50'
+                          : 'border-slate-300 dark:border-slate-700'
+                      }`}
+                      style={{ backgroundImage: g.css }}
+                    >
+                      <span className="truncate drop-shadow">{g.label}</span>
+                      {active && (
+                        <Check className="h-3.5 w-3.5 absolute top-1 right-1 text-white drop-shadow" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
+                Solid Colors & Gallery Image
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {SOLID_COLORS.map((hex) => {
+                  const active = prefs.wallpaperType === 'solid' && prefs.wallpaperValue === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => onChange({ wallpaperType: 'solid', wallpaperValue: hex })}
+                      className={`h-8 w-8 rounded-full border-2 transition-transform ${
+                        active
+                          ? 'border-violet-400 scale-110'
+                          : 'border-slate-300 dark:border-slate-700'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      aria-label={`Solid color ${hex}`}
+                    />
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={handlePickGallery}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>{prefs.wallpaperType === 'image' ? 'Change Photo' : 'Choose from Gallery'}</span>
+                </button>
+              </div>
+              {prefs.wallpaperType === 'image' && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ wallpaperType: 'gradient', wallpaperValue: 'aurora' })}
+                  className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-500 hover:underline"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Remove Gallery Image
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5 pt-1">
+              <div>
+                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 mb-1">
+                  <span className="inline-flex items-center gap-1">
+                    <Sliders className="h-3 w-3" /> Brightness
+                  </span>
+                  <span>{prefs.wallpaperBrightness}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={30}
+                  max={130}
+                  value={prefs.wallpaperBrightness}
+                  onChange={(e) => onChange({ wallpaperBrightness: Number(e.target.value) })}
+                  className="w-full accent-violet-600"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 mb-1">
+                  <span>Blur</span>
+                  <span>{prefs.wallpaperBlur}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={25}
+                  value={prefs.wallpaperBlur}
+                  onChange={(e) => onChange({ wallpaperBlur: Number(e.target.value) })}
+                  className="w-full accent-violet-600"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 mb-1">
+                  <span>Dark Overlay Scrim</span>
+                  <span>{prefs.wallpaperOverlay}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={85}
+                  value={prefs.wallpaperOverlay}
+                  onChange={(e) => onChange({ wallpaperOverlay: Number(e.target.value) })}
+                  className="w-full accent-violet-600"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onReset}
+              className="text-xs font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 underline"
+            >
+              {allowUseGlobal ? 'Reset Custom Wallpaper' : 'Reset to Default Wallpaper'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

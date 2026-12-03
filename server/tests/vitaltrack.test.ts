@@ -189,18 +189,42 @@ describe('Reminders Repeat Recurrence & Offline Status Engine', () => {
       isDateDueForReminder({ ...baseRem, repeatType: 'weekdays', repeatWeekdays: [1, 5] }, '2026-01-15'),
     ).toBe(false);
 
-    // Monthly clamped to Feb 28 for Jan 31 start
+    // Monthly clamped to Feb 28 for Jan 31 start (non-leap) and Feb 29 (leap year)
     expect(
       isDateDueForReminder({ ...baseRem, startDate: '2026-01-31', repeatType: 'monthly' }, '2026-02-28'),
     ).toBe(true);
+    expect(
+      isDateDueForReminder({ ...baseRem, startDate: '2024-01-31', repeatType: 'monthly' }, '2024-02-29'),
+    ).toBe(true);
 
-    // Custom 3-day interval
+    // Yearly clamped Feb 29 -> Feb 28 on non-leap year, Feb 29 on leap year
+    expect(
+      isDateDueForReminder({ ...baseRem, startDate: '2024-02-29', repeatType: 'yearly' }, '2026-02-28'),
+    ).toBe(true);
+    expect(
+      isDateDueForReminder({ ...baseRem, startDate: '2024-02-29', repeatType: 'yearly' }, '2028-02-29'),
+    ).toBe(true);
+
+    // Custom interval
     expect(
       isDateDueForReminder({ ...baseRem, repeatType: 'custom', repeatIntervalDays: 3 }, '2026-01-18'),
     ).toBe(true);
     expect(
       isDateDueForReminder({ ...baseRem, repeatType: 'custom', repeatIntervalDays: 3 }, '2026-01-17'),
     ).toBe(false);
+
+    // Select Dates from Calendar ('dates')
+    const calDatesRem = {
+      ...baseRem,
+      repeatType: 'dates' as const,
+      repeatDates: ['2027-01-01', '2027-01-05', '2027-01-09'],
+    };
+    expect(isDateDueForReminder(calDatesRem, '2027-01-01')).toBe(true);
+    expect(isDateDueForReminder(calDatesRem, '2027-01-05')).toBe(true);
+    expect(isDateDueForReminder(calDatesRem, '2027-01-02')).toBe(false);
+    expect(
+      computeReminderStatusForToday(calDatesRem, '2026-12-03', '10:00', []),
+    ).toBe('upcoming');
 
     // Repeat until stop
     expect(

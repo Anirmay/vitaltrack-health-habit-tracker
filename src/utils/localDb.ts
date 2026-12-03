@@ -289,6 +289,8 @@ export async function getExtendedPreferences(userId: string): Promise<ExtendedPr
       normalSoundName: (r.normal_sound_name as string) || 'System Default',
       hardSoundUri: (r.hard_sound_uri as string) ?? 'builtin:vital_alarm',
       hardSoundName: (r.hard_sound_name as string) || 'VitalTrack Alarm',
+      normalPlayInSilent: Number(r.normal_play_in_silent ?? 0) === 1,
+      hardPlayInSilent: Number(r.hard_play_in_silent ?? 0) === 1,
       reminderVolume: Number(r.reminder_volume ?? 85),
       vibrationEnabled: Number(r.vibration_enabled ?? 1) === 1,
       vibrationPattern:
@@ -339,12 +341,13 @@ export async function savePreferencesLocal(
                   notifications_enabled, show_strikethrough,
                   default_notification_level, default_snooze_minutes,
                   normal_sound_uri, normal_sound_name, hard_sound_uri, hard_sound_name,
+                  normal_play_in_silent, hard_play_in_silent,
                   reminder_volume, vibration_enabled, vibration_pattern,
                   repeat_sound, ringing_duration_sec,
                   wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
                   sync_frequency, sync_time, sync_weekday, sync_network, sync_charging_only, sync_when_online,
                   sync_include_reminders, sync_include_wallpapers, sync_include_prefs, last_sync_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           params: [
             user.id,
             user.timezone,
@@ -360,6 +363,8 @@ export async function savePreferencesLocal(
             nextExt.normalSoundName,
             nextExt.hardSoundUri,
             nextExt.hardSoundName,
+            nextExt.normalPlayInSilent ? 1 : 0,
+            nextExt.hardPlayInSilent ? 1 : 0,
             nextExt.reminderVolume,
             nextExt.vibrationEnabled ? 1 : 0,
             nextExt.vibrationPattern,
@@ -546,6 +551,7 @@ export async function listAllColumnsLocal(userId: string): Promise<TrackingColum
       notificationLevel: ((c.notification_level as string) === 'hard' ? 'hard' : 'normal'),
       soundUri: (c.sound_uri as string) || null,
       soundName: (c.sound_name as string) || null,
+      playInSilent: c.play_in_silent == null ? null : Number(c.play_in_silent) === 1,
       isDefault: Number(c.is_default || 0) === 1,
       isArchived: Number(c.is_archived || 0) === 1,
       isDeleted: false,
@@ -645,6 +651,7 @@ export async function upsertColumnLocal(
     notificationLevel: col.notificationLevel || 'normal',
     soundUri: col.soundUri ?? null,
     soundName: col.soundName ?? null,
+    playInSilent: col.playInSilent ?? null,
     isDeleted: Boolean(col.isDeleted),
     version: (col.version || 0) + 1,
     updatedAt: now,
@@ -654,9 +661,9 @@ export async function upsertColumnLocal(
     await VitalTrackDb.executeSql({
       sql: `INSERT OR REPLACE INTO tracking_columns (
               id, user_id, category, name, color, display_order, reminder_time,
-              notification_enabled, notification_level, sound_uri, sound_name,
+              notification_enabled, notification_level, sound_uri, sound_name, play_in_silent,
               is_default, is_archived, is_deleted, version, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM tracking_columns WHERE id = ?), ?), ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM tracking_columns WHERE id = ?), ?), ?)`,
       params: [
         next.id,
         userId,
@@ -669,6 +676,7 @@ export async function upsertColumnLocal(
         next.notificationLevel,
         next.soundUri,
         next.soundName,
+        next.playInSilent == null ? null : next.playInSilent ? 1 : 0,
         next.isDefault ? 1 : 0,
         next.isArchived ? 1 : 0,
         next.isDeleted ? 1 : 0,
@@ -1120,13 +1128,18 @@ export async function listRemindersLocal(userId: string): Promise<ReminderItem[]
       notificationLevel: (r.notification_level as 'normal' | 'hard') || 'normal',
       repeatType: (r.repeat_type as ReminderItem['repeatType']) || 'daily',
       repeatWeekdays: r.repeat_weekdays ? JSON.parse(String(r.repeat_weekdays)) : null,
+      repeatDates: r.repeat_dates ? JSON.parse(String(r.repeat_dates)) : null,
       repeatIntervalDays: r.repeat_interval_days != null ? Number(r.repeat_interval_days) : null,
       repeatUntilDate: (r.repeat_until_date as string) || null,
       soundUri: (r.sound_uri as string) || null,
       soundName: (r.sound_name as string) || null,
       vibrationEnabled: Number(r.vibration_enabled ?? 1) === 1,
+      playInSilent: r.play_in_silent == null ? null : Number(r.play_in_silent) === 1,
       wallpaperType: (r.wallpaper_type as ReminderItem['wallpaperType']) || null,
       wallpaperValue: (r.wallpaper_value as string) || null,
+      wallpaperBrightness: r.wallpaper_brightness != null ? Number(r.wallpaper_brightness) : null,
+      wallpaperBlur: r.wallpaper_blur != null ? Number(r.wallpaper_blur) : null,
+      wallpaperOverlay: r.wallpaper_overlay != null ? Number(r.wallpaper_overlay) : null,
       enabled: Number(r.enabled ?? 1) === 1,
       isDeleted: false,
       version: Number(r.version || 1),
@@ -1157,10 +1170,11 @@ export async function upsertReminderLocal(
     await VitalTrackDb.executeSql({
       sql: `INSERT OR REPLACE INTO independent_reminders (
               id, user_id, title, description, start_date, reminder_time, notification_level,
-              repeat_type, repeat_weekdays, repeat_interval_days, repeat_until_date,
-              sound_uri, sound_name, vibration_enabled, wallpaper_type, wallpaper_value,
+              repeat_type, repeat_weekdays, repeat_dates, repeat_interval_days, repeat_until_date,
+              sound_uri, sound_name, vibration_enabled, play_in_silent, wallpaper_type, wallpaper_value,
+              wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
               enabled, is_deleted, version, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         next.id,
         userId,
@@ -1171,13 +1185,18 @@ export async function upsertReminderLocal(
         next.notificationLevel,
         next.repeatType,
         next.repeatWeekdays ? JSON.stringify(next.repeatWeekdays) : null,
+        next.repeatDates ? JSON.stringify(next.repeatDates) : null,
         next.repeatIntervalDays,
         next.repeatUntilDate,
         next.soundUri,
         next.soundName,
         next.vibrationEnabled ? 1 : 0,
+        next.playInSilent == null ? null : next.playInSilent ? 1 : 0,
         next.wallpaperType,
         next.wallpaperValue,
+        next.wallpaperBrightness ?? null,
+        next.wallpaperBlur ?? null,
+        next.wallpaperOverlay ?? null,
         next.enabled ? 1 : 0,
         next.isDeleted ? 1 : 0,
         next.version,
@@ -1400,13 +1419,12 @@ export async function applySnapshotToLocal(
   }
 
   if (snapshot.categories?.length) {
+    const existingCats = mode === 'merge' ? await listCategorySettingsLocal(userId) : [];
     for (const c of snapshot.categories) {
       if (!c.category) continue;
       if (mode === 'merge') {
-        const existing = (await listCategorySettingsLocal(userId)).find(
-          (x) => x.category === c.category,
-        );
-        if (existing?.updatedAt && c.updatedAt && existing.updatedAt > c.updatedAt) {
+        const existing = existingCats.find((x) => x.category === c.category);
+        if (isLocalSameOrNewer(existing?.updatedAt, c.updatedAt)) {
           continue;
         }
       }
@@ -1418,7 +1436,7 @@ export async function applySnapshotToLocal(
   for (const col of snapshot.columns || []) {
     if (mode === 'merge') {
       const match = existingCols.find((x) => x.id === col.id);
-      if (match?.updatedAt && col.updatedAt && match.updatedAt > col.updatedAt) continue;
+      if (isLocalSameOrNewer(match?.updatedAt, col.updatedAt)) continue;
     }
     await upsertColumnLocal(userId, col, false);
   }
@@ -1443,7 +1461,13 @@ export async function applySnapshotToLocal(
   for (const rem of snapshot.reminders || []) {
     if (mode === 'merge') {
       const match = existingRems.find((x) => x.id === rem.id);
-      if (match?.updatedAt && rem.updatedAt && match.updatedAt > rem.updatedAt) continue;
+      if (isLocalSameOrNewer(match?.updatedAt, rem.updatedAt)) continue;
+      const resolvedDates =
+        rem.repeatType === 'dates' && (!rem.repeatDates || rem.repeatDates.length === 0) && match?.repeatDates?.length
+          ? match.repeatDates
+          : rem.repeatDates;
+      await upsertReminderLocal(userId, { ...rem, repeatDates: resolvedDates }, false);
+      continue;
     }
     await upsertReminderLocal(userId, rem, false);
   }
@@ -1451,4 +1475,12 @@ export async function applySnapshotToLocal(
   for (const occ of snapshot.occurrences || []) {
     await upsertOccurrenceLocal(userId, occ, false);
   }
+}
+
+function isLocalSameOrNewer(localIso?: string | null, remoteIso?: string | null): boolean {
+  if (!localIso || !remoteIso) return false;
+  const l = Date.parse(localIso);
+  const r = Date.parse(remoteIso);
+  if (Number.isFinite(l) && Number.isFinite(r)) return l >= r;
+  return localIso >= remoteIso;
 }

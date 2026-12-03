@@ -79,6 +79,7 @@ export async function syncWithCloud(
     const remote = await apiRequest<LocalSnapshot & { serverTime?: string }>('/api/sync/pull');
     const mergedExt: ExtendedPreferences = {
       ...DEFAULT_EXTENDED_PREFS,
+      ...(mode === 'normal' ? extPrefs : {}),
       ...(remote.extendedPreferences || {}),
       lastSyncAt: remote.serverTime || new Date().toISOString(),
     };

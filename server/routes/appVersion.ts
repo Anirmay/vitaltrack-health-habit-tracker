@@ -22,8 +22,8 @@ export async function fetchLatestGithubRelease(): Promise<CachedReleaseInfo> {
   }
 
   const fallback: CachedReleaseInfo = {
-    latestVersion: '2.0.1',
-    tagName: 'v2.0.1',
+    latestVersion: '2.0.2',
+    tagName: 'v2.0.2',
     downloadUrl: '/api/downloads/android-apk',
     releaseUrl: `https://github.com/${env.githubRepo}/releases/latest`,
     releaseNotes: 'VitalTrack Android release',
@@ -54,8 +54,8 @@ export async function fetchLatestGithubRelease(): Promise<CachedReleaseInfo> {
       assets?: { name?: string; browser_download_url?: string }[];
     };
 
-    const tagName = data.tag_name || 'v2.0.1';
-    const latestVersion = tagName.replace(/^v/i, '').trim() || '2.0.1';
+    const tagName = data.tag_name || 'v2.0.2';
+    const latestVersion = tagName.replace(/^v/i, '').trim() || '2.0.2';
     const apkAsset = data.assets?.find((a) => a.name?.endsWith('.apk'));
 
     cachedRelease = {

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { User, Lock, LogOut } from 'lucide-react';
+import { User, Lock, LogOut, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { apiRequest } from '../utils/api';
+import { triggerBackNavigation } from '../utils/backNavigation';
 import type { UserProfile } from '../types';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -73,6 +74,14 @@ export function ProfilePage() {
     <div className="max-w-2xl mx-auto space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={triggerBackNavigation}
+            className="h-10 w-10 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0e1422] flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            aria-label="Back"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
           <div
             className="h-12 w-12 rounded-2xl flex items-center justify-center text-base font-bold text-white shadow-lg"
             style={{ backgroundColor: avatarColor }}

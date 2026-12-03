@@ -301,29 +301,36 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     expect(apkInfo.body.available).toBe(true);
   }, 20000);
 
-  it('pushes and pulls offline reminders, hard level columns, and dismissed records cleanly', async () => {
+  it('pushes and pulls offline reminders, custom calendar dates, silent-mode prefs, wallpaper settings, and dismissed records cleanly', async () => {
     const pushRes = await agentA.post('/api/sync/push').send({
       preferences: {
         defaultNotificationLevel: 'hard',
         defaultSnoozeMinutes: 10,
+        normalPlayInSilent: true,
+        hardPlayInSilent: true,
       },
       reminders: [
         {
           id: '11111111-1111-4111-8111-111111111111',
           title: 'Take Multivitamin',
           description: 'After lunch',
-          startDate: '2026-12-01',
+          startDate: '2027-01-01',
           reminderTime: '14:00',
           notificationLevel: 'hard',
-          repeatType: 'daily',
+          repeatType: 'dates',
           repeatWeekdays: null,
+          repeatDates: ['2027-01-01', '2027-01-05', '2027-01-09'],
           repeatIntervalDays: null,
           repeatUntilDate: null,
           soundUri: 'builtin:vital_alarm',
           soundName: 'VitalTrack Alarm',
           vibrationEnabled: true,
-          wallpaperType: 'gradient',
-          wallpaperValue: 'aurora',
+          playInSilent: true,
+          wallpaperType: 'solid',
+          wallpaperValue: '#09090F',
+          wallpaperBrightness: 90,
+          wallpaperBlur: 8,
+          wallpaperOverlay: 45,
           enabled: true,
           isDeleted: false,
           updatedAt: new Date().toISOString(),
@@ -338,7 +345,12 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     expect(pullRes.status).toBe(200);
     expect(pullRes.body.extendedPreferences.defaultNotificationLevel).toBe('hard');
     expect(pullRes.body.extendedPreferences.defaultSnoozeMinutes).toBe(10);
+    expect(pullRes.body.extendedPreferences.normalPlayInSilent).toBe(true);
+    expect(pullRes.body.extendedPreferences.hardPlayInSilent).toBe(true);
     expect(pullRes.body.reminders).toHaveLength(1);
     expect(pullRes.body.reminders[0].title).toBe('Take Multivitamin');
+    expect(pullRes.body.reminders[0].repeatDates).toEqual(['2027-01-01', '2027-01-05', '2027-01-09']);
+    expect(pullRes.body.reminders[0].playInSilent).toBe(true);
+    expect(pullRes.body.reminders[0].wallpaperBlur).toBe(8);
   }, 20000);
 });

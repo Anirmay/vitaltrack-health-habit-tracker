@@ -36,6 +36,7 @@ interface ColumnSettingsModalProps {
       notificationLevel: NotificationLevel;
       soundUri: string | null;
       soundName: string | null;
+      playInSilent?: boolean | null;
     },
   ) => Promise<void>;
   onMove: (columnId: string, direction: 'left' | 'right') => Promise<void>;
@@ -66,6 +67,7 @@ export function ColumnSettingsModal({
   );
   const [soundUri, setSoundUri] = useState<string | null>(column?.soundUri ?? null);
   const [soundName, setSoundName] = useState<string | null>(column?.soundName ?? null);
+  const [playInSilent, setPlayInSilent] = useState<boolean | null>(column?.playInSilent ?? null);
   const [saving, setSaving] = useState(false);
   const [confirmMode, setConfirmMode] = useState<'archive' | 'delete' | null>(null);
 
@@ -78,6 +80,7 @@ export function ColumnSettingsModal({
       setNotificationLevel(column.notificationLevel || 'normal');
       setSoundUri(column.soundUri ?? null);
       setSoundName(column.soundName ?? null);
+      setPlayInSilent(column.playInSilent ?? null);
     }
   }, [column]);
 
@@ -96,6 +99,7 @@ export function ColumnSettingsModal({
         notificationLevel,
         soundUri,
         soundName,
+        playInSilent,
       });
       onClose();
     } finally {
@@ -223,16 +227,35 @@ export function ColumnSettingsModal({
             </div>
 
             <SoundSelector
-              label="Notification Sound"
+              label={notificationLevel === 'hard' ? 'Alarm Sound' : 'Notification Sound'}
               level={notificationLevel}
               valueUri={soundUri}
               valueName={soundName}
               allowInheritDefault
+              playInSilent={Boolean(playInSilent)}
               onChange={(uri, sName) => {
                 setSoundUri(uri);
                 setSoundName(sName);
               }}
             />
+
+            <div className="space-y-1.5 pt-1">
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                Play Sound in Silent or Vibrate Mode
+              </label>
+              <select
+                value={playInSilent == null ? 'inherit' : playInSilent ? 'on' : 'off'}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setPlayInSilent(v === 'inherit' ? null : v === 'on');
+                }}
+                className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0d111a] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+              >
+                <option value="inherit">Use Global Setting ({notificationLevel === 'hard' ? 'Hard' : 'Normal'})</option>
+                <option value="on">Always Play Sound in Silent / Vibrate</option>
+                <option value="off">Respect Phone Sound Mode</option>
+              </select>
+            </div>
           </div>
 
           {totalColumns > 1 && (

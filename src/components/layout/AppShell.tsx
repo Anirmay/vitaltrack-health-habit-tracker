@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 import { Download, X } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
@@ -25,17 +25,6 @@ export function AppShell() {
   const { showToast } = useToast();
   const syncInFlightRef = useRef(false);
   const mainRef = useRef<HTMLElement | null>(null);
-  const { pathname } = useLocation();
-
-  // Ensure every page navigation opens at the very top smoothly
-  useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
-    if (mainRef.current) {
-      mainRef.current.scrollTop = 0;
-    }
-  }, [pathname]);
 
   const computePendingTotal = useCallback(async () => {
     if (!user) return 0;

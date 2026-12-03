@@ -7,6 +7,7 @@ import {
   Dumbbell,
   Bell,
 } from 'lucide-react';
+import { clearSavedRouteScrollPosition } from '../../utils/backNavigation';
 
 const mobileItems = [
   { to: '/', label: 'Home', icon: LayoutDashboard },
@@ -30,6 +31,7 @@ export function BottomNav() {
               key={item.to}
               to={item.to}
               end={item.to === '/'}
+              onClick={() => clearSavedRouteScrollPosition(item.to)}
               className={({ isActive }) =>
                 `flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                   isActive

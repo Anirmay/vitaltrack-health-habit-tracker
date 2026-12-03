@@ -1,7 +1,7 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { apiRequest, buildApiUrl, isNativeCapacitor } from './api';
 
-export const CURRENT_APP_VERSION = '2.0.1';
+export const CURRENT_APP_VERSION = '2.0.2';
 const NOTIFIED_VERSION_KEY = 'vitaltrack_notified_update_version';
 
 export interface AppUpdateInfo {

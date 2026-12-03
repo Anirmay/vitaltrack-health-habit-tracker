@@ -382,6 +382,7 @@ export function CategoryTrackerPage({
       notificationLevel: NotificationLevel;
       soundUri: string | null;
       soundName: string | null;
+      playInSilent?: boolean | null;
     },
   ) => {
     const existingCol = data?.columns.find((c) => c.id === columnId);

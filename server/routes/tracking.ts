@@ -150,6 +150,7 @@ trackingRouter.patch('/columns/:columnId', async (req, res, next) => {
         notificationLevel: z.enum(['normal', 'hard']).optional(),
         soundUri: z.string().max(500).nullable().optional(),
         soundName: z.string().max(120).nullable().optional(),
+        playInSilent: z.boolean().nullable().optional(),
         displayOrder: z.number().int().min(0).optional(),
         isArchived: z.boolean().optional(),
       })

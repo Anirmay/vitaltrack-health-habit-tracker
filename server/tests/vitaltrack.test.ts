@@ -10,6 +10,16 @@ import { isValidDateStr } from '../services/trackingService.js';
 import { isRowStrikethroughEligible } from '../../src/utils/date.js';
 import { makeNotificationId } from '../../src/utils/localReminders.js';
 import { isNewerVersion } from '../../src/utils/appVersion.js';
+import { isDateDueForReminder, computeReminderStatusForToday } from '../../src/pages/RemindersPage.js';
+import { encryptBackupSnapshot, decryptBackupEnvelope } from '../../src/utils/backup.js';
+import {
+  saveLocalAuthSession,
+  toggleRecordLocal,
+  upsertReminderLocal,
+  getLocalMonthData,
+  listRemindersLocal,
+} from '../../src/utils/localDb.js';
+import { DEFAULT_EXTENDED_PREFS } from '../../src/types/index.js';
 
 describe('Date, Leap Year & Timezone Utilities', () => {
   it('handles 28, 29 (leap year), 30, and 31 day months accurately', () => {
@@ -143,5 +153,140 @@ describe('Android App Semver Update Checker', () => {
     expect(isNewerVersion('2.0.0', '1.9.9')).toBe(true);
     expect(isNewerVersion('1.1.0', '1.1.0')).toBe(false);
     expect(isNewerVersion('1.0.0', '1.1.0')).toBe(false);
+  });
+});
+
+describe('Reminders Repeat Recurrence & Offline Status Engine', () => {
+  const baseRem = {
+    id: 'r1',
+    title: 'Take Vitamins',
+    description: null,
+    startDate: '2026-01-15',
+    reminderTime: '09:00',
+    notificationLevel: 'normal' as const,
+    repeatType: 'daily' as const,
+    repeatWeekdays: null,
+    repeatIntervalDays: null,
+    repeatUntilDate: null,
+    soundUri: null,
+    soundName: null,
+    vibrationEnabled: true,
+    wallpaperType: null,
+    wallpaperValue: null,
+    enabled: true,
+    updatedAt: '2026-01-15T00:00:00Z',
+  };
+
+  it('evaluates once, weekdays, monthly, yearly, custom interval, and repeatUntilDate accurately', () => {
+    expect(isDateDueForReminder({ ...baseRem, repeatType: 'once' }, '2026-01-15')).toBe(true);
+    expect(isDateDueForReminder({ ...baseRem, repeatType: 'once' }, '2026-01-16')).toBe(false);
+
+    // 2026-01-15 is Thursday (day 4), 2026-01-16 is Friday (day 5)
+    expect(
+      isDateDueForReminder({ ...baseRem, repeatType: 'weekdays', repeatWeekdays: [1, 5] }, '2026-01-16'),
+    ).toBe(true);
+    expect(
+      isDateDueForReminder({ ...baseRem, repeatType: 'weekdays', repeatWeekdays: [1, 5] }, '2026-01-15'),
+    ).toBe(false);
+
+    // Monthly clamped to Feb 28 for Jan 31 start
+    expect(
+      isDateDueForReminder({ ...baseRem, startDate: '2026-01-31', repeatType: 'monthly' }, '2026-02-28'),
+    ).toBe(true);
+
+    // Custom 3-day interval
+    expect(
+      isDateDueForReminder({ ...baseRem, repeatType: 'custom', repeatIntervalDays: 3 }, '2026-01-18'),
+    ).toBe(true);
+    expect(
+      isDateDueForReminder({ ...baseRem, repeatType: 'custom', repeatIntervalDays: 3 }, '2026-01-17'),
+    ).toBe(false);
+
+    // Repeat until stop
+    expect(
+      isDateDueForReminder({ ...baseRem, repeatUntilDate: '2026-01-20' }, '2026-01-21'),
+    ).toBe(false);
+  });
+
+  it('marks overdue occurrence as missed until completed or dismissed', () => {
+    expect(computeReminderStatusForToday(baseRem, '2026-01-16', '10:00', [])).toBe('missed');
+    expect(
+      computeReminderStatusForToday(baseRem, '2026-01-16', '10:00', [
+        {
+          id: 'o1',
+          sourceType: 'reminder',
+          sourceId: 'r1',
+          category: null,
+          scheduledDate: '2026-01-16',
+          scheduledTime: '09:00',
+          status: 'dismissed',
+          snoozeUntil: null,
+          actionAt: '2026-01-16T09:05:00Z',
+          updatedAt: '2026-01-16T09:05:00Z',
+        },
+      ]),
+    ).toBe('dismissed');
+  });
+});
+
+describe('Offline Backup Encryption & Per-User Local SQLite Fallback', () => {
+  it('encrypts and decrypts snapshots with AES-256-GCM cleanly and rejects wrong passwords', async () => {
+    const snap = {
+      extendedPreferences: { ...DEFAULT_EXTENDED_PREFS },
+      categories: [],
+      columns: [],
+      records: [],
+      dayStatuses: [],
+      reminders: [],
+      occurrences: [],
+    };
+    const env = await encryptBackupSnapshot(snap, 'MySecretPass!99');
+    expect(env.encrypted).toBe(true);
+    const decrypted = await decryptBackupEnvelope(env, 'MySecretPass!99');
+    expect(decrypted.extendedPreferences.defaultSnoozeMinutes).toBe(15);
+    await expect(decryptBackupEnvelope(env, 'WrongPass')).rejects.toThrow();
+  });
+
+  it('isolates offline records & dismissed state strictly per userId', async () => {
+    await saveLocalAuthSession({
+      id: 'user-1',
+      fullName: 'User One',
+      email: 'u1@example.com',
+      avatarColor: '#8b5cf6',
+      hasPassword: true,
+      timezone: 'UTC',
+      timeFormat: '12h',
+      dateFormat: 'DD MMM YYYY',
+      theme: 'dark',
+      defaultView: 'table',
+      notificationsEnabled: true,
+      showStrikethrough: true,
+    });
+    await toggleRecordLocal('user-1', 'meal', 'col-1', '2026-12-03', false, true, true);
+    await upsertReminderLocal('user-1', {
+      id: 'rem-u1',
+      title: 'Medicine',
+      description: null,
+      startDate: '2026-12-03',
+      reminderTime: '20:00',
+      notificationLevel: 'hard',
+      repeatType: 'daily',
+      repeatWeekdays: null,
+      repeatIntervalDays: null,
+      repeatUntilDate: null,
+      soundUri: null,
+      soundName: null,
+      vibrationEnabled: true,
+      wallpaperType: null,
+      wallpaperValue: null,
+      enabled: true,
+      updatedAt: '2026-12-03T00:00:00Z',
+    });
+
+    const md1 = await getLocalMonthData('user-1', 'meal', 2026, 12, 'UTC');
+    expect(md1.dismissedRecords?.['2026-12-03']?.['col-1']).toBe(true);
+    expect(md1.records['2026-12-03']?.['col-1']).toBe(false);
+    expect(await listRemindersLocal('user-1')).toHaveLength(1);
+    expect(await listRemindersLocal('user-2')).toHaveLength(0);
   });
 });

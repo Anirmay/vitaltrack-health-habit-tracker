@@ -300,4 +300,45 @@ describe.skipIf(!hasDb)('VitalTrack Full-Stack API & PostgreSQL Integration Test
     expect(apkInfo.status).toBe(200);
     expect(apkInfo.body.available).toBe(true);
   }, 20000);
+
+  it('pushes and pulls offline reminders, hard level columns, and dismissed records cleanly', async () => {
+    const pushRes = await agentA.post('/api/sync/push').send({
+      preferences: {
+        defaultNotificationLevel: 'hard',
+        defaultSnoozeMinutes: 10,
+      },
+      reminders: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          title: 'Take Multivitamin',
+          description: 'After lunch',
+          startDate: '2026-12-01',
+          reminderTime: '14:00',
+          notificationLevel: 'hard',
+          repeatType: 'daily',
+          repeatWeekdays: null,
+          repeatIntervalDays: null,
+          repeatUntilDate: null,
+          soundUri: 'builtin:vital_alarm',
+          soundName: 'VitalTrack Alarm',
+          vibrationEnabled: true,
+          wallpaperType: 'gradient',
+          wallpaperValue: 'aurora',
+          enabled: true,
+          isDeleted: false,
+          updatedAt: new Date().toISOString(),
+          version: 1,
+        },
+      ],
+    });
+    expect(pushRes.status).toBe(200);
+    expect(pushRes.body.ok).toBe(true);
+
+    const pullRes = await agentA.get('/api/sync/pull');
+    expect(pullRes.status).toBe(200);
+    expect(pullRes.body.extendedPreferences.defaultNotificationLevel).toBe('hard');
+    expect(pullRes.body.extendedPreferences.defaultSnoozeMinutes).toBe(10);
+    expect(pullRes.body.reminders).toHaveLength(1);
+    expect(pullRes.body.reminders[0].title).toBe('Take Multivitamin');
+  }, 20000);
 });

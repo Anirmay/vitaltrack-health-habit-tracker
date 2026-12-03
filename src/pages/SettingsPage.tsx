@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Settings as SettingsIcon,
   Bell,
@@ -6,20 +7,57 @@ import {
   Palette,
   Calendar,
   Download,
+  Upload,
   Trash2,
   LogOut,
   Send,
   Smartphone,
   SlidersHorizontal,
-  RotateCcw,
   RefreshCw,
+  Cloud,
+  Database,
+  ShieldAlert,
+  Image as ImageIcon,
+  UserCircle,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
-import type { CategoryType, TrackingColumn, UserProfile } from '../types';
+import {
+  type CategorySettings,
+  type CategoryType,
+  DEFAULT_EXTENDED_PREFS,
+  type ExtendedPreferences,
+  type TrackingColumn,
+  type UserProfile,
+} from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { apiRequest, buildApiUrl, isNativeCapacitor, setNativeSessionToken } from '../utils/api';
 import { clearUserOfflineData } from '../utils/offlineQueue';
+import {
+  getExtendedPreferences,
+  getLocalStorageStats,
+  listAllColumnsLocal,
+  listCategorySettingsLocal,
+  savePreferencesLocal,
+  updateCategorySettingsLocal,
+  upsertColumnLocal,
+} from '../utils/localDb';
+import {
+  configureNativeSyncSchedule,
+  formatNextSyncLabel,
+  syncWithCloud,
+} from '../utils/syncEngine';
+import {
+  applyValidatedBackupImport,
+  exportCategoryData,
+  exportCompleteBackup,
+  type ImportPreviewSummary,
+  parseAndValidateBackupFile,
+} from '../utils/backup';
+import { SoundPicker } from '../utils/nativePlugins';
 import {
   type AppUpdateInfo,
   checkForAppUpdate,
@@ -31,9 +69,10 @@ import {
   type LocalReminderDiagnostics,
   openBatteryOptimizationSettings,
   openExactAlarmSettings,
+  openFullScreenIntentSettings,
   requestNativeLocalPermissions,
-  sendTestLocalNotification,
   syncAndroidLocalReminders,
+  triggerTestReminderPreview,
 } from '../utils/localReminders';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -41,17 +80,10 @@ import { Switch } from '../components/ui/Switch';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { ColumnSettingsModal } from '../components/tracking/ColumnSettingsModal';
-
-interface SettingsResponse {
-  user: UserProfile;
-  categories: {
-    category: CategoryType;
-    startDate: string | null;
-    defaultView: 'table' | 'calendar' | null;
-    showStrikethrough: boolean;
-  }[];
-  columns: TrackingColumn[];
-}
+import {
+  SoundSelector,
+  WallpaperAppearanceEditor,
+} from '../components/reminders/SoundWallpaperSelectors';
 
 const COMMON_TIMEZONES =
   typeof Intl !== 'undefined' && 'supportedValuesOf' in Intl
@@ -63,9 +95,13 @@ export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
 
-  const [settingsData, setSettingsData] = useState<SettingsResponse | null>(null);
+  const [extPrefs, setExtPrefs] = useState<ExtendedPreferences>(DEFAULT_EXTENDED_PREFS);
+  const [categories, setCategories] = useState<CategorySettings[]>([]);
+  const [columns, setColumns] = useState<TrackingColumn[]>([]);
+  const [storageStats, setStorageStats] = useState({ sizeBytes: 0, pendingSyncCount: 0 });
   const [nativeDiag, setNativeDiag] = useState<LocalReminderDiagnostics | null>(null);
-  const [pushLoading, setPushLoading] = useState(false);
+  const [testingLevel, setTestingLevel] = useState<'normal' | 'hard' | null>(null);
+  const [syncingNow, setSyncingNow] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [editingCol, setEditingCol] = useState<TrackingColumn | null>(null);
@@ -73,52 +109,175 @@ export function SettingsPage() {
   const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
 
+  // Backup / Import state
+  const [encryptOpen, setEncryptOpen] = useState(false);
+  const [encryptPassword, setEncryptPassword] = useState('');
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreview, setImportPreview] = useState<ImportPreviewSummary | null>(null);
+  const [importPassword, setImportPassword] = useState('');
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importing, setImporting] = useState(false);
+
+  const userId = user?.id;
+
   const loadAll = useCallback(async () => {
-    try {
-      const s = await apiRequest<SettingsResponse>('/api/settings');
-      setSettingsData(s);
-      if (isNativeCapacitor()) {
-        setNativeDiag(await getLocalReminderDiagnostics());
-      }
-    } catch (err) {
-      showToast((err as Error).message, 'error');
+    if (!userId) return;
+    const [ext, cats, cols, stats] = await Promise.all([
+      getExtendedPreferences(userId),
+      listCategorySettingsLocal(userId),
+      listAllColumnsLocal(userId),
+      getLocalStorageStats(userId),
+    ]);
+    setExtPrefs(ext);
+    setCategories(cats);
+    setColumns(cols);
+    setStorageStats(stats);
+
+    if (isNativeCapacitor()) {
+      setNativeDiag(await getLocalReminderDiagnostics());
     }
-  }, [showToast]);
+
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        const s = await apiRequest<{
+          user: UserProfile;
+          categories: CategorySettings[];
+          columns: TrackingColumn[];
+        }>('/api/settings');
+        if (s.categories?.length) setCategories(s.categories);
+        if (s.columns?.length) setColumns(s.columns);
+      } catch {
+        // Offline local data stays active
+      }
+    }
+  }, [userId]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
+    const onSynced = () => void loadAll();
+    window.addEventListener('vitaltrack:synced', onSynced);
+    window.addEventListener('vitaltrack:queue-updated', onSynced);
+    return () => {
+      window.removeEventListener('vitaltrack:synced', onSynced);
+      window.removeEventListener('vitaltrack:queue-updated', onSynced);
+    };
   }, [loadAll]);
 
   if (!user) return null;
 
   const updatePref = async (patch: Partial<UserProfile>) => {
     if (patch.theme) setTheme(patch.theme);
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+    const updatedUser = { ...user, ...patch };
+    setUser(updatedUser);
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    await savePreferencesLocal(updatedUser, {}, isOffline);
+    if (isOffline) {
+      showToast('Saved locally — will sync when online.', 'info');
+      window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
+      return;
+    }
     try {
       const res = await apiRequest<{ user: UserProfile }>('/api/settings', {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
-      setUser(res.user);
+      if (res.user) setUser(res.user);
       showToast('Preferences saved', 'success');
       window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
-    } catch (err) {
-      showToast((err as Error).message, 'error');
-      loadAll();
+    } catch {
+      await savePreferencesLocal(updatedUser, {}, true);
+      showToast('Saved locally — will sync when online.', 'info');
+      window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
+    }
+  };
+
+  const updateExtended = async (patch: Partial<ExtendedPreferences>) => {
+    const next = await savePreferencesLocal(user, patch, true);
+    setExtPrefs(next);
+    await configureNativeSyncSchedule();
+    await syncAndroidLocalReminders(user.id, true);
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      void syncWithCloud(user.id, 'normal');
     }
   };
 
   const handleStartDateChange = async (category: CategoryType, startDate: string) => {
     if (!startDate) return;
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    await updateCategorySettingsLocal(user.id, category, { startDate }, isOffline);
+    if (!isOffline) {
+      try {
+        await apiRequest(`/api/tracking/${category}/settings`, {
+          method: 'PATCH',
+          body: JSON.stringify({ startDate }),
+        });
+      } catch {
+        await updateCategorySettingsLocal(user.id, category, { startDate }, true);
+      }
+    }
+    showToast('Category start date updated (records preserved)', 'success');
+    await loadAll();
+  };
+
+  const handleSyncNow = async (mode: 'normal' | 'restore-from-cloud' = 'normal') => {
+    setSyncingNow(true);
     try {
-      await apiRequest(`/api/tracking/${category}/settings`, {
-        method: 'PATCH',
-        body: JSON.stringify({ startDate }),
-      });
-      showToast('Category start date updated (records preserved)', 'success');
+      const res = await syncWithCloud(user.id, mode);
+      if (res.error) {
+        showToast(res.error, 'error');
+      } else {
+        showToast(
+          mode === 'restore-from-cloud'
+            ? 'Restored cloud snapshot safely.'
+            : `Synced cleanly (${res.pushed} queued update${res.pushed === 1 ? '' : 's'} pushed).`,
+          'success',
+        );
+      }
+      await loadAll();
+    } finally {
+      setSyncingNow(false);
+    }
+  };
+
+  const handleTestReminder = async (level: 'normal' | 'hard') => {
+    setTestingLevel(level);
+    try {
+      await triggerTestReminderPreview(user.id, level);
+      showToast(`Triggered ${level} reminder preview.`, 'success');
+    } catch (err) {
+      showToast((err as Error).message, 'info');
+    } finally {
+      setTestingLevel(null);
+    }
+  };
+
+  const handleSelectImportFile = async (file: File) => {
+    setImportFile(file);
+    setImportPassword('');
+    const preview = await parseAndValidateBackupFile(user.id, file);
+    setImportPreview(preview);
+  };
+
+  const handleUnlockEncryptedImport = async () => {
+    if (!importFile || !importPassword) return;
+    const preview = await parseAndValidateBackupFile(user.id, importFile, importPassword);
+    setImportPreview(preview);
+  };
+
+  const handleConfirmImport = async () => {
+    if (!importPreview || !importPreview.valid) return;
+    setImporting(true);
+    try {
+      await applyValidatedBackupImport(user.id, importPreview, importMode);
+      showToast('Backup restored! Recovery point saved automatically.', 'success');
+      setImportFile(null);
+      setImportPreview(null);
+      setImportPassword('');
       await loadAll();
     } catch (err) {
       showToast((err as Error).message, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -165,27 +324,25 @@ export function SettingsPage() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-2xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-500">
-            <SettingsIcon className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-              Settings
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Customize appearance, timezone, reminders, columns, and data export
-            </p>
-          </div>
+      <div className="flex items-center gap-3">
+        <div className="h-11 w-11 rounded-2xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-500">
+          <SettingsIcon className="h-5 w-5" />
+        </div>
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+            Settings
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            General preferences, reminders & sounds, wallpaper, offline sync, and backups
+          </p>
         </div>
       </div>
 
-      {/* Appearance & Display */}
-      <Card className="p-5 sm:p-6 space-y-4">
-        <h2 className="text-base font-bold flex items-center gap-2">
+      {/* 1. GENERAL */}
+      <Card className="p-5 sm:p-6 space-y-5">
+        <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
           <Palette className="h-4 w-4 text-violet-500" />
-          <span>Appearance & Tracking Defaults</span>
+          <span>1. General</span>
         </h2>
 
         <div className="grid grid-cols-3 gap-2">
@@ -205,61 +362,79 @@ export function SettingsPage() {
           ))}
         </div>
 
-        <div className="flex items-center justify-between pt-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <div className="text-sm font-medium">Default Category View</div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Choose whether trackers open in Table View or Calendar View
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Time Format
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['12h', '24h'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => updatePref({ timeFormat: fmt })}
+                  className={`rounded-xl border py-2 text-xs font-semibold ${
+                    user.timeFormat === fmt
+                      ? 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-500'
+                  }`}
+                >
+                  {fmt === '12h' ? '12-hour (AM/PM)' : '24-hour'}
+                </button>
+              ))}
             </div>
           </div>
-          <div className="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-            {(['table', 'calendar'] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => updatePref({ defaultView: v })}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize ${
-                  user.defaultView === v
-                    ? 'bg-white dark:bg-[#0d111a] text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-500'
-                }`}
-              >
-                {v}
-              </button>
-            ))}
-          </div>
-        </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-800">
           <div>
-            <div className="text-sm font-medium">Automatic Midnight Strikethrough</div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Visually strike through past dates with at least one completed task
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Default Tracker View
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['table', 'calendar'] as const).map((vw) => (
+                <button
+                  key={vw}
+                  type="button"
+                  onClick={() => updatePref({ defaultView: vw })}
+                  className={`rounded-xl border py-2 text-xs font-semibold capitalize ${
+                    user.defaultView === vw
+                      ? 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-500'
+                  }`}
+                >
+                  {vw} View
+                </button>
+              ))}
             </div>
           </div>
-          <Switch
-            checked={user.showStrikethrough}
-            onChange={(val) => updatePref({ showStrikethrough: val })}
-          />
         </div>
-      </Card>
-
-      {/* Date, Time & Timezone */}
-      <Card className="p-5 sm:p-6 space-y-4">
-        <h2 className="text-base font-bold flex items-center gap-2">
-          <Clock className="h-4 w-4 text-violet-500" />
-          <span>Date, Time & Timezone</span>
-        </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Date Format
+            </label>
+            <select
+              value={user.dateFormat}
+              onChange={(e) =>
+                updatePref({ dateFormat: e.target.value as UserProfile['dateFormat'] })
+              }
+              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+            >
+              <option value="DD MMM YYYY">03 Dec 2026 (DD MMM YYYY)</option>
+              <option value="YYYY-MM-DD">2026-12-03 (YYYY-MM-DD)</option>
+              <option value="MM/DD/YYYY">12/03/2026 (MM/DD/YYYY)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              <Clock className="h-3.5 w-3.5 text-violet-500" />
               Timezone
             </label>
             <select
               value={user.timezone}
               onChange={(e) => updatePref({ timezone: e.target.value })}
-              className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131926] px-3 text-sm text-slate-900 dark:text-slate-100"
+              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
             >
               {COMMON_TIMEZONES.map((tz) => (
                 <option key={tz} value={tz}>
@@ -268,239 +443,710 @@ export function SettingsPage() {
               ))}
             </select>
           </div>
+        </div>
 
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-              Clock Format
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold">Auto Past-Day Strikethrough</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Automatically cross out completed past days after midnight
+            </div>
+          </div>
+          <Switch
+            checked={user.showStrikethrough}
+            onChange={(val) => updatePref({ showStrikethrough: val })}
+          />
+        </div>
+
+        {/* Category Start Dates */}
+        <div className="space-y-2 pt-1">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <Calendar className="h-3.5 w-3.5 text-violet-500" />
+            <span>Category Start Dates</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(['meal', 'protein', 'exercise'] as CategoryType[]).map((cat) => {
+              const cs = categories.find((c) => c.category === cat);
+              return (
+                <div
+                  key={cat}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5"
+                >
+                  <div className="text-xs font-bold uppercase text-slate-500">{cat}</div>
+                  <input
+                    type="date"
+                    value={cs?.startDate || ''}
+                    onChange={(e) => handleStartDateChange(cat, e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </Card>
+
+      {/* 2. NOTIFICATIONS & REMINDERS */}
+      <Card className="p-5 sm:p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+            <Bell className="h-4 w-4 text-violet-500" />
+            <span>2. Notifications & Reminders</span>
+          </h2>
+          <Switch
+            checked={user.notificationsEnabled}
+            onChange={(val) => updatePref({ notificationsEnabled: val })}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Default Notification Level
             </label>
             <div className="grid grid-cols-2 gap-2">
-              {(['12h', '24h'] as const).map((fmt) => (
+              {(['normal', 'hard'] as const).map((lvl) => (
                 <button
-                  key={fmt}
+                  key={lvl}
                   type="button"
-                  onClick={() => updatePref({ timeFormat: fmt })}
-                  className={`h-11 rounded-xl border text-xs font-semibold ${
-                    user.timeFormat === fmt
-                      ? 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                  onClick={() => updateExtended({ defaultNotificationLevel: lvl })}
+                  className={`rounded-xl border py-2 text-xs font-semibold capitalize flex items-center justify-center gap-1 ${
+                    extPrefs.defaultNotificationLevel === lvl
+                      ? lvl === 'hard'
+                        ? 'border-rose-500 bg-rose-500/15 text-rose-600 dark:text-rose-200'
+                        : 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-300'
                       : 'border-slate-200 dark:border-slate-800 text-slate-500'
                   }`}
                 >
-                  {fmt === '12h' ? '12-Hour (AM/PM)' : '24-Hour'}
+                  {lvl === 'hard' && <ShieldAlert className="h-3.5 w-3.5" />}
+                  {lvl}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="space-y-1.5 sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-              Date Display Format
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Default Snooze Duration
             </label>
             <select
-              value={user.dateFormat}
-              onChange={(e) => updatePref({ dateFormat: e.target.value })}
-              className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131926] px-3 text-sm text-slate-900 dark:text-slate-100"
+              value={extPrefs.defaultSnoozeMinutes}
+              onChange={(e) =>
+                updateExtended({ defaultSnoozeMinutes: Number(e.target.value) })
+              }
+              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
             >
-              <option value="DD MMM YYYY">02 Dec 2026 (DD MMM YYYY)</option>
-              <option value="YYYY-MM-DD">2026-12-02 (YYYY-MM-DD)</option>
-              <option value="MM/DD/YYYY">12/02/2026 (MM/DD/YYYY)</option>
+              {[1, 5, 10, 15, 20, 30, 45, 60].map((m) => (
+                <option key={m} value={m}>
+                  {m} minutes
+                </option>
+              ))}
             </select>
           </div>
         </div>
-      </Card>
 
-      {/* Native Android Notifications */}
-      <Card className="p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <Bell className="h-4 w-4 text-violet-500" />
-            <span>Notification Management</span>
-          </h2>
-          <Switch
-            checked={user.notificationsEnabled}
-            onChange={(val) => updatePref({ notificationsEnabled: val })}
-            label="Global notifications toggle"
-          />
+        <SoundSelector
+          label="Normal Reminder Default Sound"
+          level="normal"
+          valueUri={extPrefs.normalSoundUri}
+          valueName={extPrefs.normalSoundName}
+          volume={extPrefs.reminderVolume}
+          vibrationEnabled={extPrefs.vibrationEnabled}
+          vibrationPattern={extPrefs.vibrationPattern}
+          onChange={(uri, name) =>
+            updateExtended({
+              normalSoundUri: uri,
+              normalSoundName: name || 'System Default',
+            })
+          }
+        />
+
+        <SoundSelector
+          label="Hard Reminder Default Sound"
+          level="hard"
+          valueUri={extPrefs.hardSoundUri}
+          valueName={extPrefs.hardSoundName}
+          volume={extPrefs.reminderVolume}
+          vibrationEnabled={extPrefs.vibrationEnabled}
+          vibrationPattern={extPrefs.vibrationPattern}
+          onChange={(uri, name) =>
+            updateExtended({
+              hardSoundUri: uri,
+              hardSoundName: name || 'VitalTrack Alarm',
+            })
+          }
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <div className="flex justify-between text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              <span>Reminder Sound Volume</span>
+              <span>{extPrefs.reminderVolume}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={extPrefs.reminderVolume}
+              onChange={(e) =>
+                updateExtended({ reminderVolume: Number(e.target.value) })
+              }
+              className="w-full accent-violet-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Ringing Timeout (Hard Reminder)
+            </label>
+            <select
+              value={extPrefs.ringingDurationSec}
+              onChange={(e) =>
+                updateExtended({ ringingDurationSec: Number(e.target.value) })
+              }
+              className="w-full h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs"
+            >
+              <option value={15}>15 seconds</option>
+              <option value={30}>30 seconds</option>
+              <option value={45}>45 seconds</option>
+              <option value={60}>1 minute</option>
+              <option value={120}>2 minutes</option>
+            </select>
+          </div>
         </div>
 
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Daily reminders run locally on your Android device at your selected times—even offline, with the screen locked, or after a reboot—and automatically cancel for tasks already completed today.
-        </p>
-
-        {isNativeCapacitor() ? (
-          <div className="space-y-3">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-3.5 space-y-2 text-xs">
-              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                Android Offline Recurring Alarms Active
-              </div>
-              <div className="text-slate-500 dark:text-slate-400">
-                Active recurring reminders: <strong>{nativeDiag?.pendingCount ?? 0}</strong> • Permission:{' '}
-                <strong className="capitalize">{nativeDiag?.notificationPermission || 'checking'}</strong> • Exact Alarm:{' '}
-                <strong className="capitalize">{nativeDiag?.exactAlarmStatus || 'checking'}</strong> • Battery Exemption:{' '}
-                <strong>{nativeDiag?.ignoringBatteryOptimizations ? 'Unrestricted' : 'Restricted (Tap below)'}</strong>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                loading={pushLoading}
-                onClick={async () => {
-                  setPushLoading(true);
-                  try {
-                    await requestNativeLocalPermissions();
-                    const res = await syncAndroidLocalReminders(user.id, true);
-                    setNativeDiag(await getLocalReminderDiagnostics());
-                    showToast(`Synced ${res.scheduled} recurring Android alarms.`, 'success');
-                  } catch (err) {
-                    showToast((err as Error).message, 'error');
-                  } finally {
-                    setPushLoading(false);
-                  }
-                }}
-              >
-                <Bell className="h-4 w-4" />
-                <span>Sync Local Alarms</span>
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                loading={pushLoading}
-                onClick={async () => {
-                  setPushLoading(true);
-                  try {
-                    await sendTestLocalNotification();
-                    showToast('Test alarm scheduled (fires in 2 seconds)!', 'success');
-                  } catch (err) {
-                    showToast((err as Error).message, 'error');
-                  } finally {
-                    setPushLoading(false);
-                  }
-                }}
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Test Local Alarm (2s)</span>
-              </Button>
-
-              {nativeDiag && nativeDiag.exactAlarmStatus !== 'granted' && (
-                <Button size="sm" variant="outline" onClick={openExactAlarmSettings}>
-                  Allow Exact Alarms
-                </Button>
-              )}
-
-              {nativeDiag && !nativeDiag.ignoringBatteryOptimizations && (
-                <Button size="sm" variant="outline" onClick={openBatteryOptimizationSettings}>
-                  Disable Battery Optimization
-                </Button>
-              )}
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2.5">
+            <span className="text-xs font-semibold">Vibration</span>
+            <Switch
+              checked={extPrefs.vibrationEnabled}
+              onChange={(v) => updateExtended({ vibrationEnabled: v })}
+            />
           </div>
-        ) : (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-3 text-xs text-slate-500 dark:text-slate-400">
-            Configure your per-column reminder times here or on each category page. On the VitalTrack Android app, alarms automatically schedule natively on your device.
+
+          <select
+            value={extPrefs.vibrationPattern}
+            disabled={!extPrefs.vibrationEnabled}
+            onChange={(e) =>
+              updateExtended({
+                vibrationPattern: e.target.value as ExtendedPreferences['vibrationPattern'],
+              })
+            }
+            className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium"
+          >
+            <option value="default">Vibration: Balanced</option>
+            <option value="short">Vibration: Short Tap</option>
+            <option value="double">Vibration: Double Pulse</option>
+            <option value="urgent">Vibration: Urgent Alarm</option>
+            <option value="heartbeat">Vibration: Heartbeat</option>
+          </select>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2.5">
+            <span className="text-xs font-semibold">Repeat Sound</span>
+            <Switch
+              checked={extPrefs.repeatSound}
+              onChange={(v) => updateExtended({ repeatSound: v })}
+            />
+          </div>
+        </div>
+
+        {/* Test Reminders & Android Diagnostics */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-4 space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              loading={testingLevel === 'normal'}
+              onClick={() => handleTestReminder('normal')}
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>Test Normal Reminder</span>
+            </Button>
+            <Button
+              size="sm"
+              loading={testingLevel === 'hard'}
+              onClick={() => handleTestReminder('hard')}
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              <span>Test Hard Reminder (Full-Screen)</span>
+            </Button>
+          </div>
+
+          {nativeDiag?.supported && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800 text-xs">
+              <div className="flex items-center justify-between rounded-lg bg-white dark:bg-[#0d111a] px-3 py-2 border border-slate-200/70 dark:border-slate-800">
+                <span>Notifications: {nativeDiag.notificationPermission}</span>
+                {nativeDiag.notificationPermission !== 'granted' && (
+                  <button
+                    type="button"
+                    onClick={() => requestNativeLocalPermissions().then(loadAll)}
+                    className="text-violet-500 font-semibold"
+                  >
+                    Grant
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-white dark:bg-[#0d111a] px-3 py-2 border border-slate-200/70 dark:border-slate-800">
+                <span>Exact Alarms: {nativeDiag.exactAlarmStatus}</span>
+                <button
+                  type="button"
+                  onClick={() => openExactAlarmSettings()}
+                  className="text-violet-500 font-semibold"
+                >
+                  Settings
+                </button>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-white dark:bg-[#0d111a] px-3 py-2 border border-slate-200/70 dark:border-slate-800">
+                <span>
+                  Full-Screen Lock:{' '}
+                  {nativeDiag.fullScreenIntentGranted ? 'Allowed' : 'Needs Permission'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openFullScreenIntentSettings()}
+                  className="text-violet-500 font-semibold"
+                >
+                  Configure
+                </button>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-white dark:bg-[#0d111a] px-3 py-2 border border-slate-200/70 dark:border-slate-800">
+                <span>
+                  Battery Opt:{' '}
+                  {nativeDiag.ignoringBatteryOptimizations ? 'Unrestricted' : 'Restricted'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openBatteryOptimizationSettings()}
+                  className="text-violet-500 font-semibold"
+                >
+                  Allow
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  SoundPicker.openChannelSettings({
+                    level: extPrefs.defaultNotificationLevel,
+                    soundUri: extPrefs.hardSoundUri || undefined,
+                  })
+                }
+                className="sm:col-span-2 text-left text-[11px] font-medium text-violet-500 hover:underline"
+              >
+                Open Android Notification Channel Settings →
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Column Reminder Quick Editor */}
+        {columns.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-violet-500" />
+              <span>Task Columns & Notification Levels</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {columns
+                .filter((c) => !c.isArchived)
+                .map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => setEditingCol(col)}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-left hover:border-violet-500/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: col.color }}
+                      />
+                      <span className="text-xs font-semibold truncate">{col.name}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {col.notificationLevel === 'hard' && (
+                        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-500 uppercase">
+                          Hard
+                        </span>
+                      )}
+                      <span className="text-[11px] font-mono text-slate-500">
+                        {col.notificationEnabled && col.reminderTime ? col.reminderTime : 'Off'}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+            </div>
           </div>
         )}
       </Card>
 
-      {/* Category Start Dates & Columns */}
-      {settingsData && (
-        <Card className="p-5 sm:p-6 space-y-5">
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-violet-500" />
-            <span>Category Start Dates</span>
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {settingsData.categories.map((cat) => (
-              <div
-                key={cat.category}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2"
-              >
-                <div className="text-xs font-semibold capitalize text-slate-800 dark:text-slate-200">
-                  {cat.category} Check
-                </div>
-                <input
-                  type="date"
-                  value={cat.startDate || ''}
-                  onChange={(e) => handleStartDateChange(cat.category, e.target.value)}
-                  className="w-full h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131926] px-2.5 text-xs"
-                />
-              </div>
-            ))}
-          </div>
+      {/* 3. REMINDER APPEARANCE */}
+      <Card className="p-5 sm:p-6 space-y-4">
+        <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+          <ImageIcon className="h-4 w-4 text-violet-500" />
+          <span>3. Reminder Appearance</span>
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Customize the full-screen Hard Reminder background wallpaper, blur, brightness, and dark scrim offline.
+        </p>
 
-          <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-3">
-            <h3 className="text-sm font-bold flex items-center gap-2">
-              <SlidersHorizontal className="h-4 w-4 text-violet-500" />
-              <span>Column & Reminder Management</span>
-            </h3>
-            <div className="space-y-2">
-              {settingsData.columns.map((col) => (
-                <div
-                  key={col.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 px-3.5 py-2.5"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="h-3 w-3 rounded-full shrink-0"
-                      style={{ backgroundColor: col.color }}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-medium truncate">
-                        {col.name}
-                        {col.isArchived && (
-                          <span className="ml-2 text-[10px] rounded bg-slate-200 dark:bg-slate-800 px-1.5 py-0.5 text-slate-500">
-                            Archived
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">
-                        {col.category}
-                        {col.notificationEnabled && col.reminderTime
-                          ? ` • Reminder at ${col.reminderTime}`
-                          : ' • No reminder'}
-                      </div>
-                    </div>
-                  </div>
-                  {col.isArchived ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        await apiRequest(`/api/tracking/columns/${col.id}`, {
-                          method: 'PATCH',
-                          body: JSON.stringify({ isArchived: false }),
-                        });
-                        showToast(`Restored "${col.name}"`, 'success');
-                        loadAll();
-                      }}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>Restore</span>
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setEditingCol(col)}
-                    >
-                      Edit
-                    </Button>
-                  )}
-                </div>
-              ))}
+        <WallpaperAppearanceEditor
+          prefs={extPrefs}
+          onChange={(patch) => void updateExtended(patch)}
+          onReset={() =>
+            void updateExtended({
+              wallpaperType: 'gradient',
+              wallpaperValue: 'aurora',
+              wallpaperBrightness: 100,
+              wallpaperBlur: 0,
+              wallpaperOverlay: 35,
+            })
+          }
+        />
+      </Card>
+
+      {/* 4. SYNC & BACKUP */}
+      <Card className="p-5 sm:p-6 space-y-5">
+        <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+          <Cloud className="h-4 w-4 text-violet-500" />
+          <span>4. Sync & Backup</span>
+        </h2>
+
+        {/* Status Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div>
+            <div className="text-slate-500">Status</div>
+            <div className="font-bold text-slate-900 dark:text-white mt-0.5">
+              {typeof navigator !== 'undefined' && navigator.onLine ? 'Online Ready' : 'Offline Mode'}
             </div>
           </div>
-        </Card>
-      )}
+          <div>
+            <div className="text-slate-500">Last Sync</div>
+            <div className="font-semibold text-slate-900 dark:text-white mt-0.5 truncate">
+              {extPrefs.lastSyncAt
+                ? new Date(extPrefs.lastSyncAt).toLocaleString()
+                : 'Not yet synced'}
+            </div>
+          </div>
+          <div>
+            <div className="text-slate-500">Pending Queue</div>
+            <div className="font-bold text-violet-600 dark:text-violet-400 mt-0.5">
+              {storageStats.pendingSyncCount} items
+            </div>
+          </div>
+          <div>
+            <div className="text-slate-500">Local DB Size</div>
+            <div className="font-semibold text-slate-900 dark:text-white mt-0.5">
+              {(storageStats.sizeBytes / 1024).toFixed(1)} KB
+            </div>
+          </div>
+        </div>
 
-      {/* App Updates & Data Export */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Sync Frequency
+            </label>
+            <select
+              value={extPrefs.syncFrequency}
+              onChange={(e) =>
+                updateExtended({
+                  syncFrequency: e.target.value as ExtendedPreferences['syncFrequency'],
+                })
+              }
+              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+            >
+              <option value="daily">Daily at Preferred Time</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+              <option value="custom">Custom (Every 6 hours)</option>
+              <option value="manual">Manual Only</option>
+              <option value="disabled">Disabled</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Preferred Sync Time
+            </label>
+            <input
+              type="time"
+              value={extPrefs.syncTime}
+              onChange={(e) => updateExtended({ syncTime: e.target.value })}
+              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2.5">
+            <span className="text-xs font-semibold">Wi-Fi Only</span>
+            <Switch
+              checked={extPrefs.syncNetwork === 'wifi'}
+              onChange={(v) => updateExtended({ syncNetwork: v ? 'wifi' : 'any' })}
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2.5">
+            <span className="text-xs font-semibold">Charging Only</span>
+            <Switch
+              checked={extPrefs.syncChargingOnly}
+              onChange={(v) => updateExtended({ syncChargingOnly: v })}
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2.5">
+            <span className="text-xs font-semibold">Auto on Online</span>
+            <Switch
+              checked={extPrefs.syncWhenOnline}
+              onChange={(v) => updateExtended({ syncWhenOnline: v })}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+          <label className="inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={extPrefs.syncIncludeReminders}
+              onChange={(e) => updateExtended({ syncIncludeReminders: e.target.checked })}
+              className="accent-violet-600"
+            />
+            Include Reminders
+          </label>
+          <label className="inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={extPrefs.syncIncludePrefs}
+              onChange={(e) => updateExtended({ syncIncludePrefs: e.target.checked })}
+              className="accent-violet-600"
+            />
+            Include Preferences
+          </label>
+          <span className="ml-auto text-[11px] text-slate-400">
+            Next: {formatNextSyncLabel(extPrefs)}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-2.5">
+          <Button size="sm" onClick={() => handleSyncNow('normal')} loading={syncingNow}>
+            <RefreshCw className="h-4 w-4" />
+            <span>Sync Now</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleSyncNow('restore-from-cloud')}
+            loading={syncingNow}
+          >
+            <Download className="h-4 w-4" />
+            <span>Restore from Cloud</span>
+          </Button>
+        </div>
+      </Card>
+
+      {/* 5. DATA MANAGEMENT */}
+      <Card className="p-5 sm:p-6 space-y-5">
+        <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+          <Database className="h-4 w-4 text-violet-500" />
+          <span>5. Data Management (Offline Export & Import)</span>
+        </h2>
+
+        <div className="space-y-2.5">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Complete Local Backup
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                exportCompleteBackup(user.id, 'json')
+                  .then((r) => showToast(`Exported ${r.fileName}`, 'success'))
+                  .catch((e) => showToast((e as Error).message, 'error'))
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Complete JSON</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setEncryptOpen(true)}
+            >
+              <Lock className="h-3.5 w-3.5" />
+              <span>Password-Encrypted JSON</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                exportCompleteBackup(user.id, 'zip')
+                  .then((r) => showToast(`Exported ${r.fileName}`, 'success'))
+                  .catch((e) => showToast((e as Error).message, 'error'))
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Complete ZIP (with Media)</span>
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Export Individual Category (CSV)
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(['meal', 'protein', 'exercise', 'reminders'] as const).map((cat) => (
+              <Button
+                key={cat}
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  exportCategoryData(user.id, cat, 'csv')
+                    .then((r) => showToast(`Exported ${r.fileName}`, 'success'))
+                    .catch((e) => showToast((e as Error).message, 'error'))
+                }
+              >
+                <Download className="h-3 w-3" />
+                <span className="capitalize">{cat} CSV</span>
+              </Button>
+            ))}
+          </div>
+        </div>
+
+        {/* Import / Restore */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 bg-slate-50/70 dark:bg-[#111724]">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Restore / Import Backup File
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Supports .json, encrypted .vtbak.json, and .zip backups offline.
+              </div>
+            </div>
+            <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-semibold">
+              <Upload className="h-3.5 w-3.5" />
+              <span>Choose File</span>
+              <input
+                type="file"
+                accept=".json,.zip"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleSelectImportFile(f);
+                }}
+              />
+            </label>
+          </div>
+
+          {importPreview?.needsPassword && (
+            <div className="flex items-center gap-2 pt-2">
+              <Input
+                type="password"
+                placeholder="Enter backup decryption password"
+                value={importPassword}
+                onChange={(e) => setImportPassword(e.target.value)}
+              />
+              <Button size="sm" onClick={handleUnlockEncryptedImport}>
+                Unlock
+              </Button>
+            </div>
+          )}
+
+          {importPreview?.error && (
+            <div className="flex items-center gap-2 text-xs text-rose-500">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{importPreview.error}</span>
+            </div>
+          )}
+
+          {importPreview?.valid && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2.5 text-xs">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4" />
+                <span>Backup Validated</span>
+              </div>
+              <div className="text-slate-600 dark:text-slate-300">
+                {importPreview.columnsCount} columns • {importPreview.recordsCount} records •{' '}
+                {importPreview.remindersCount} reminders
+                {importPreview.duplicateColumnsCount + importPreview.duplicateRemindersCount > 0 &&
+                  ` (${
+                    importPreview.duplicateColumnsCount + importPreview.duplicateRemindersCount
+                  } existing items matched)`}
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 font-medium">
+                  <input
+                    type="radio"
+                    name="importMode"
+                    checked={importMode === 'merge'}
+                    onChange={() => setImportMode('merge')}
+                  />
+                  Merge with existing data
+                </label>
+                <label className="inline-flex items-center gap-1.5 font-medium text-rose-500">
+                  <input
+                    type="radio"
+                    name="importMode"
+                    checked={importMode === 'replace'}
+                    onChange={() => setImportMode('replace')}
+                  />
+                  Replace existing data
+                </label>
+              </div>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={handleConfirmImport} loading={importing}>
+                  Apply Import
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setImportFile(null);
+                    setImportPreview(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* 6. ACCOUNT */}
+      <Card className="p-5 sm:p-6 border-rose-500/20 space-y-4">
+        <h2 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+          <UserCircle className="h-4 w-4 text-violet-500" />
+          <span>6. Account</span>
+        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Link to="/profile">
+              <Button variant="outline" type="button">
+                <UserCircle className="h-4 w-4" />
+                <span>Edit Profile</span>
+              </Button>
+            </Link>
+            <Button variant="outline" onClick={logout}>
+              <LogOut className="h-4 w-4" />
+              <span>Log Out</span>
+            </Button>
+          </div>
+          <Button variant="danger" onClick={() => setDeleteOpen(true)}>
+            <Trash2 className="h-4 w-4" />
+            <span>Delete Account</span>
+          </Button>
+        </div>
+      </Card>
+
+      {/* 7. APPLICATION */}
       <Card className="p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between">
           <h2 className="text-base font-bold flex items-center gap-2">
             <Smartphone className="h-4 w-4 text-violet-500" />
-            <span>App Updates & Data Export</span>
+            <span>7. Application</span>
           </h2>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+          <span className="text-xs font-mono font-semibold text-violet-600 dark:text-violet-400">
             v{CURRENT_APP_VERSION}
           </span>
         </div>
@@ -533,34 +1179,6 @@ export function SettingsPage() {
               </Button>
             </a>
           )}
-
-          <a href={buildApiUrl('/api/settings/export?format=json')}>
-            <Button size="sm" variant="outline" type="button">
-              <Download className="h-4 w-4" />
-              <span>Export JSON</span>
-            </Button>
-          </a>
-          <a href={buildApiUrl('/api/settings/export?format=csv')}>
-            <Button size="sm" variant="outline" type="button">
-              <Download className="h-4 w-4" />
-              <span>Export CSV</span>
-            </Button>
-          </a>
-        </div>
-      </Card>
-
-      {/* Account Actions */}
-      <Card className="p-5 sm:p-6 border-rose-500/20 space-y-4">
-        <h2 className="text-base font-bold text-rose-500">Account Actions</h2>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button variant="outline" onClick={logout}>
-            <LogOut className="h-4 w-4" />
-            <span>Log Out</span>
-          </Button>
-          <Button variant="danger" onClick={() => setDeleteOpen(true)}>
-            <Trash2 className="h-4 w-4" />
-            <span>Delete Account</span>
-          </Button>
         </div>
       </Card>
 
@@ -573,29 +1191,79 @@ export function SettingsPage() {
           canArchiveOrDelete={editingCol.category === 'protein'}
           onClose={() => setEditingCol(null)}
           onSave={async (colId, updates) => {
-            await apiRequest(`/api/tracking/columns/${colId}`, {
-              method: 'PATCH',
-              body: JSON.stringify(updates),
-            });
+            await upsertColumnLocal(user.id, { ...editingCol, ...updates }, true);
+            try {
+              await apiRequest(`/api/tracking/columns/${colId}`, {
+                method: 'PATCH',
+                body: JSON.stringify(updates),
+              });
+            } catch {
+              // Synced on reconnect
+            }
             showToast('Column updated', 'success');
             await loadAll();
+            window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
           }}
           onMove={async () => {}}
           onArchive={async (colId) => {
+            await upsertColumnLocal(user.id, { ...editingCol, isArchived: true }, true);
             await apiRequest(`/api/tracking/columns/${colId}`, {
               method: 'PATCH',
               body: JSON.stringify({ isArchived: true }),
-            });
+            }).catch(() => {});
             showToast('Column archived', 'success');
             await loadAll();
           }}
           onDelete={async (colId) => {
-            await apiRequest(`/api/tracking/columns/${colId}`, { method: 'DELETE' });
+            await upsertColumnLocal(user.id, { ...editingCol, isDeleted: true }, true);
+            await apiRequest(`/api/tracking/columns/${colId}`, { method: 'DELETE' }).catch(() => {});
             showToast('Column deleted', 'success');
             await loadAll();
           }}
         />
       )}
+
+      <Modal
+        open={encryptOpen}
+        onClose={() => setEncryptOpen(false)}
+        title="Password-Encrypted Backup"
+        subtitle="Protect this offline backup file with AES-256-GCM encryption."
+        maxWidthClass="sm:max-w-sm"
+      >
+        <div className="space-y-4">
+          <Input
+            label="Backup Encryption Password (min 4 chars)"
+            type="password"
+            value={encryptPassword}
+            onChange={(e) => setEncryptPassword(e.target.value)}
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setEncryptOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={encryptPassword.length < 4}
+              onClick={async () => {
+                try {
+                  const res = await exportCompleteBackup(
+                    user.id,
+                    'encrypted-json',
+                    encryptPassword,
+                  );
+                  showToast(`Exported ${res.fileName}`, 'success');
+                  setEncryptOpen(false);
+                  setEncryptPassword('');
+                } catch (e) {
+                  showToast((e as Error).message, 'error');
+                }
+              }}
+            >
+              Export Encrypted
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={deleteOpen}

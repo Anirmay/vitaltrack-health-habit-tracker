@@ -12,6 +12,9 @@ export interface TrackingColumnDTO {
   displayOrder: number;
   reminderTime: string | null;
   notificationEnabled: boolean;
+  notificationLevel: 'normal' | 'hard';
+  soundUri: string | null;
+  soundName: string | null;
   isDefault: boolean;
   isArchived: boolean;
 }
@@ -32,6 +35,7 @@ export interface MonthDataDTO {
   };
   columns: TrackingColumnDTO[];
   records: Record<string, Record<string, boolean>>;
+  dismissedRecords: Record<string, Record<string, boolean>>;
   dayStatuses: Record<string, { noExercise: boolean }>;
 }
 
@@ -85,11 +89,15 @@ export async function getMonthData(
     display_order: number;
     reminder_time: string | null;
     notification_enabled: boolean;
+    notification_level: 'normal' | 'hard';
+    sound_uri: string | null;
+    sound_name: string | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
     `SELECT DISTINCT tc.id, tc.category, tc.name, tc.color, tc.display_order,
-            tc.reminder_time, tc.notification_enabled, tc.is_default, tc.is_archived, tc.created_at
+            tc.reminder_time, tc.notification_enabled, tc.notification_level,
+            tc.sound_uri, tc.sound_name, tc.is_default, tc.is_archived, tc.created_at
      FROM tracking_columns tc
      LEFT JOIN daily_records dr
        ON dr.column_id = tc.id
@@ -98,6 +106,7 @@ export async function getMonthData(
        AND dr.record_date <= $4::date
      WHERE tc.user_id = $1
        AND tc.category = $2
+       AND COALESCE(tc.is_deleted, FALSE) = FALSE
        AND (tc.is_archived = FALSE OR dr.id IS NOT NULL)
      ORDER BY tc.is_archived ASC, tc.display_order ASC, tc.created_at ASC`,
     [userId, category, monthStart, monthEnd],
@@ -107,8 +116,9 @@ export async function getMonthData(
     record_date: string;
     column_id: string;
     completed: boolean;
+    dismissed: boolean;
   }>(
-    `SELECT record_date, column_id, completed
+    `SELECT record_date, column_id, completed, COALESCE(dismissed, FALSE) AS dismissed
      FROM daily_records
      WHERE user_id = $1
        AND category = $2
@@ -131,11 +141,18 @@ export async function getMonthData(
   );
 
   const records: Record<string, Record<string, boolean>> = {};
+  const dismissedRecords: Record<string, Record<string, boolean>> = {};
   for (const row of recRes.rows) {
     if (!records[row.record_date]) {
       records[row.record_date] = {};
     }
     records[row.record_date][row.column_id] = row.completed;
+    if (row.dismissed && !row.completed) {
+      if (!dismissedRecords[row.record_date]) {
+        dismissedRecords[row.record_date] = {};
+      }
+      dismissedRecords[row.record_date][row.column_id] = true;
+    }
   }
 
   const dayStatuses: Record<string, { noExercise: boolean }> = {};
@@ -161,10 +178,14 @@ export async function getMonthData(
       displayOrder: c.display_order,
       reminderTime: c.reminder_time,
       notificationEnabled: c.notification_enabled,
+      notificationLevel: c.notification_level || 'normal',
+      soundUri: c.sound_uri ?? null,
+      soundName: c.sound_name ?? null,
       isDefault: c.is_default,
       isArchived: c.is_archived,
     })),
     records,
+    dismissedRecords,
     dayStatuses,
   };
 }
@@ -267,12 +288,12 @@ export async function toggleDailyRecord(
   userId: string,
   category: CategoryType,
   timezone: string,
-  input: { columnId: string; recordDate: string; completed: boolean },
+  input: { columnId: string; recordDate: string; completed: boolean; dismissed?: boolean },
 ): Promise<void> {
   await assertDateWritable(userId, category, input.recordDate, timezone);
 
   const colRes = await query<{ id: string; is_archived: boolean }>(
-    'SELECT id, is_archived FROM tracking_columns WHERE id = $1 AND user_id = $2 AND category = $3',
+    'SELECT id, is_archived FROM tracking_columns WHERE id = $1 AND user_id = $2 AND category = $3 AND COALESCE(is_deleted, FALSE) = FALSE',
     [input.columnId, userId, category],
   );
 
@@ -283,15 +304,19 @@ export async function toggleDailyRecord(
     throw new AppError('Archived columns cannot be modified.', 400, 'COLUMN_ARCHIVED');
   }
 
+  const dismissedFlag = input.completed ? false : Boolean(input.dismissed);
+
   await withTransaction(async (client) => {
     await client.query(
-      `INSERT INTO daily_records (user_id, category, column_id, record_date, completed, completed_at, updated_at)
-       VALUES ($1, $2, $3, $4::date, $5, CASE WHEN $5 THEN NOW() ELSE NULL END, NOW())
+      `INSERT INTO daily_records (user_id, category, column_id, record_date, completed, dismissed, completed_at, updated_at, version)
+       VALUES ($1, $2, $3, $4::date, $5, $6, CASE WHEN $5 THEN NOW() ELSE NULL END, NOW(), 1)
        ON CONFLICT (user_id, column_id, record_date) DO UPDATE
          SET completed = EXCLUDED.completed,
+             dismissed = EXCLUDED.dismissed,
              completed_at = CASE WHEN EXCLUDED.completed THEN NOW() ELSE NULL END,
-             updated_at = NOW()`,
-      [userId, category, input.columnId, input.recordDate, input.completed],
+             updated_at = NOW(),
+             version = daily_records.version + 1`,
+      [userId, category, input.columnId, input.recordDate, input.completed, dismissedFlag],
     );
 
     // If an exercise is completed on this date, automatically clear no_exercise
@@ -342,12 +367,15 @@ export async function createColumn(
     color?: string;
     reminderTime?: string | null;
     notificationEnabled?: boolean;
+    notificationLevel?: 'normal' | 'hard';
+    soundUri?: string | null;
+    soundName?: string | null;
   },
 ): Promise<TrackingColumnDTO> {
   const maxOrderRes = await query<{ max_order: number }>(
     `SELECT COALESCE(MAX(display_order), -1)::int AS max_order
      FROM tracking_columns
-     WHERE user_id = $1 AND category = $2 AND is_archived = FALSE`,
+     WHERE user_id = $1 AND category = $2 AND is_archived = FALSE AND COALESCE(is_deleted, FALSE) = FALSE`,
     [userId, category],
   );
   const nextOrder = maxOrderRes.rows[0].max_order + 1;
@@ -362,14 +390,19 @@ export async function createColumn(
     display_order: number;
     reminder_time: string | null;
     notification_enabled: boolean;
+    notification_level: 'normal' | 'hard';
+    sound_uri: string | null;
+    sound_name: string | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
     `INSERT INTO tracking_columns (
-       user_id, category, name, color, display_order, reminder_time, notification_enabled, is_default
+       user_id, category, name, color, display_order, reminder_time, notification_enabled,
+       notification_level, sound_uri, sound_name, is_default, version
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE)
-     RETURNING id, category, name, color, display_order, reminder_time, notification_enabled, is_default, is_archived`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, 1)
+     RETURNING id, category, name, color, display_order, reminder_time, notification_enabled,
+               notification_level, sound_uri, sound_name, is_default, is_archived`,
     [
       userId,
       category,
@@ -378,6 +411,9 @@ export async function createColumn(
       nextOrder,
       input.reminderTime || null,
       Boolean(input.notificationEnabled && input.reminderTime),
+      input.notificationLevel || 'normal',
+      input.soundUri ?? null,
+      input.soundName ?? null,
     ],
   );
 
@@ -390,6 +426,9 @@ export async function createColumn(
     displayOrder: c.display_order,
     reminderTime: c.reminder_time,
     notificationEnabled: c.notification_enabled,
+    notificationLevel: c.notification_level || 'normal',
+    soundUri: c.sound_uri ?? null,
+    soundName: c.sound_name ?? null,
     isDefault: c.is_default,
     isArchived: c.is_archived,
   };
@@ -403,12 +442,15 @@ export async function updateColumn(
     color?: string;
     reminderTime?: string | null;
     notificationEnabled?: boolean;
+    notificationLevel?: 'normal' | 'hard';
+    soundUri?: string | null;
+    soundName?: string | null;
     displayOrder?: number;
     isArchived?: boolean;
   },
 ): Promise<TrackingColumnDTO> {
   const existing = await query<{ id: string }>(
-    'SELECT id FROM tracking_columns WHERE id = $1 AND user_id = $2',
+    'SELECT id FROM tracking_columns WHERE id = $1 AND user_id = $2 AND COALESCE(is_deleted, FALSE) = FALSE',
     [columnId, userId],
   );
   if (existing.rowCount === 0) {
@@ -417,6 +459,8 @@ export async function updateColumn(
 
   const hasReminderField = input.reminderTime !== undefined;
   const hasArchivedField = input.isArchived !== undefined;
+  const hasSoundUriField = input.soundUri !== undefined;
+  const hasSoundNameField = input.soundName !== undefined;
 
   const updated = await query<{
     id: string;
@@ -426,6 +470,9 @@ export async function updateColumn(
     display_order: number;
     reminder_time: string | null;
     notification_enabled: boolean;
+    notification_level: 'normal' | 'hard';
+    sound_uri: string | null;
+    sound_name: string | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
@@ -434,22 +481,32 @@ export async function updateColumn(
          color = COALESCE($2, color),
          reminder_time = CASE WHEN $3::boolean THEN $4 ELSE reminder_time END,
          notification_enabled = COALESCE($5, notification_enabled),
-         display_order = COALESCE($6, display_order),
-         is_archived = COALESCE($7, is_archived),
+         notification_level = COALESCE($6, notification_level),
+         sound_uri = CASE WHEN $7::boolean THEN $8 ELSE sound_uri END,
+         sound_name = CASE WHEN $9::boolean THEN $10 ELSE sound_name END,
+         display_order = COALESCE($11, display_order),
+         is_archived = COALESCE($12, is_archived),
          archived_at = CASE
-           WHEN $8::boolean AND $7 = TRUE THEN NOW()
-           WHEN $8::boolean AND $7 = FALSE THEN NULL
+           WHEN $13::boolean AND $12 = TRUE THEN NOW()
+           WHEN $13::boolean AND $12 = FALSE THEN NULL
            ELSE archived_at
          END,
-         updated_at = NOW()
-     WHERE id = $9 AND user_id = $10
-     RETURNING id, category, name, color, display_order, reminder_time, notification_enabled, is_default, is_archived`,
+         updated_at = NOW(),
+         version = tracking_columns.version + 1
+     WHERE id = $14 AND user_id = $15
+     RETURNING id, category, name, color, display_order, reminder_time, notification_enabled,
+               notification_level, sound_uri, sound_name, is_default, is_archived`,
     [
       input.name?.trim() ?? null,
       input.color ?? null,
       hasReminderField,
       input.reminderTime ?? null,
       input.notificationEnabled ?? null,
+      input.notificationLevel ?? null,
+      hasSoundUriField,
+      input.soundUri ?? null,
+      hasSoundNameField,
+      input.soundName ?? null,
       input.displayOrder ?? null,
       input.isArchived ?? null,
       hasArchivedField,
@@ -467,6 +524,9 @@ export async function updateColumn(
     displayOrder: c.display_order,
     reminderTime: c.reminder_time,
     notificationEnabled: c.notification_enabled,
+    notificationLevel: c.notification_level || 'normal',
+    soundUri: c.sound_uri ?? null,
+    soundName: c.sound_name ?? null,
     isDefault: c.is_default,
     isArchived: c.is_archived,
   };

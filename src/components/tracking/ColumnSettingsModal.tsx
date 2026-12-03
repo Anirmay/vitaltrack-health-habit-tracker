@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Bell, BellOff, Trash2, Archive, ArrowLeft, ArrowRight } from 'lucide-react';
-import type { TrackingColumn } from '../../types';
+import { Bell, BellOff, Trash2, Archive, ArrowLeft, ArrowRight, ShieldAlert } from 'lucide-react';
+import type { NotificationLevel, TrackingColumn } from '../../types';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Switch } from '../ui/Switch';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { SoundSelector } from '../reminders/SoundWallpaperSelectors';
 
 const COLOR_SWATCHES = [
   '#8b5cf6',
@@ -32,6 +33,9 @@ interface ColumnSettingsModalProps {
       color: string;
       reminderTime: string | null;
       notificationEnabled: boolean;
+      notificationLevel: NotificationLevel;
+      soundUri: string | null;
+      soundName: string | null;
     },
   ) => Promise<void>;
   onMove: (columnId: string, direction: 'left' | 'right') => Promise<void>;
@@ -57,6 +61,11 @@ export function ColumnSettingsModal({
   const [notificationEnabled, setNotificationEnabled] = useState(
     column?.notificationEnabled || false,
   );
+  const [notificationLevel, setNotificationLevel] = useState<NotificationLevel>(
+    column?.notificationLevel || 'normal',
+  );
+  const [soundUri, setSoundUri] = useState<string | null>(column?.soundUri ?? null);
+  const [soundName, setSoundName] = useState<string | null>(column?.soundName ?? null);
   const [saving, setSaving] = useState(false);
   const [confirmMode, setConfirmMode] = useState<'archive' | 'delete' | null>(null);
 
@@ -66,6 +75,9 @@ export function ColumnSettingsModal({
       setColor(column.color);
       setReminderTime(column.reminderTime || '');
       setNotificationEnabled(column.notificationEnabled);
+      setNotificationLevel(column.notificationLevel || 'normal');
+      setSoundUri(column.soundUri ?? null);
+      setSoundName(column.soundName ?? null);
     }
   }, [column]);
 
@@ -81,6 +93,9 @@ export function ColumnSettingsModal({
         color,
         reminderTime: reminderTime || null,
         notificationEnabled: Boolean(notificationEnabled && reminderTime),
+        notificationLevel,
+        soundUri,
+        soundName,
       });
       onClose();
     } finally {
@@ -180,6 +195,44 @@ export function ColumnSettingsModal({
                 </Button>
               )}
             </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setNotificationLevel('normal')}
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                  notificationLevel === 'normal'
+                    ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Normal Reminder
+              </button>
+              <button
+                type="button"
+                onClick={() => setNotificationLevel('hard')}
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                  notificationLevel === 'hard'
+                    ? 'border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Hard Reminder
+              </button>
+            </div>
+
+            <SoundSelector
+              label="Notification Sound"
+              level={notificationLevel}
+              valueUri={soundUri}
+              valueName={soundName}
+              allowInheritDefault
+              onChange={(uri, sName) => {
+                setSoundUri(uri);
+                setSoundName(sName);
+              }}
+            />
           </div>
 
           {totalColumns > 1 && (

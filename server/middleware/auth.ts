@@ -105,7 +105,6 @@ export async function requireAuth(
     );
 
     if (result.rowCount === 0) {
-      clearSessionCookie(res);
       throw new AppError('Session expired or invalid. Please log in again.', 401, 'UNAUTHORIZED');
     }
 

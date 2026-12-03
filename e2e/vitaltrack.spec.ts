@@ -105,7 +105,10 @@ async function runE2E() {
     await page.getByRole('button', { name: 'Generate Monthly Tracker' }).click();
 
     await page.getByRole('button', { name: /Add Column/i }).first().click();
-    await page.getByLabel('Food / Protein Name').fill('Soya Bean');
+    const foodInput = page.getByLabel('Food / Protein Name');
+    await expect(foodInput).toBeVisible();
+    await foodInput.fill('Soya Bean');
+    await expect(foodInput).toHaveValue('Soya Bean');
     await page.getByRole('dialog').getByRole('button', { name: /Add Column/i }).click();
     await expect(page.getByRole('columnheader', { name: /Soya Bean/i })).toBeVisible();
 
@@ -123,7 +126,7 @@ async function runE2E() {
     });
     await context.setOffline(true);
     await proteinBtn.click();
-    await expect(page.getByText(/Offline/)).toBeVisible();
+    await expect(page.getByText(/Saved offline/i)).toBeVisible();
     await context.setOffline(false);
     await expect(page.getByText(/Synced 1 offline update/i)).toBeVisible({ timeout: 10000 });
     await page.reload({ waitUntil: 'networkidle' });
@@ -158,11 +161,38 @@ async function runE2E() {
     expect(mobileOverflow).toBe(true);
     console.log('[E2E] Tablet & Mobile responsive layouts verified (zero page overflow)');
 
-    // 6. Test Offline Cache Isolation on Logout & Account Cleanup (via Mobile Bottom Nav)
+    // Verify unintended UI text selection is disabled while inputs keep text selection
+    const bodyUserSelect = await page.evaluate(() => getComputedStyle(document.body).userSelect);
+    expect(bodyUserSelect).toBe('none');
+
+    // 6. Test Reminders section via Mobile Bottom Nav
     const mobileNav = page.getByRole('navigation', { name: 'Mobile Navigation' });
-    await mobileNav.getByRole('link', { name: 'Settings' }).click();
+    await expect(mobileNav.getByRole('link')).toHaveCount(5);
+    await mobileNav.getByRole('link', { name: 'Reminders' }).click();
+    await page.waitForURL('**/reminders');
+    await page.getByRole('button', { name: 'New Reminder' }).click();
+    await page.getByPlaceholder(/Take Vitamin D/i).fill('Drink Water E2E');
+    await page.getByRole('button', { name: /Hard Reminder/i }).click();
+    await page.getByRole('button', { name: 'Save Reminder' }).click();
+    await expect(page.getByText('Drink Water E2E')).toBeVisible();
+    await page.getByRole('button', { name: 'Complete', exact: true }).first().click();
+    await page.getByRole('button', { name: /Completed \(1\)/i }).click();
+    await expect(page.getByRole('heading', { name: 'Drink Water E2E' })).toBeVisible();
+    console.log('[E2E] Reminders section & Hard notification level verified');
+
+    // Scroll down on Settings, then verify navigation resets scrollY to 0
+    await page.getByRole('link', { name: 'Settings' }).first().click();
     await page.waitForURL('**/settings');
-    await expect(page.getByText('Notification Management')).toBeVisible();
+    const scrollAfterNav = await page.evaluate(() => window.scrollY);
+    expect(scrollAfterNav).toBe(0);
+
+    await expect(page.getByText('1. General')).toBeVisible();
+    await expect(page.getByText('2. Notifications & Reminders')).toBeVisible();
+    await expect(page.getByText('3. Reminder Appearance')).toBeVisible();
+    await expect(page.getByText('4. Sync & Backup')).toBeVisible();
+    await expect(page.getByText('5. Data Management (Offline Export & Import)')).toBeVisible();
+    await expect(page.getByText('6. Account')).toBeVisible();
+    await expect(page.getByText('7. Application')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check for Updates' })).toBeVisible();
 
     // Test Light/Dark Theme Toggle
@@ -174,8 +204,8 @@ async function runE2E() {
     await page.getByRole('button', { name: 'dark', exact: true }).click();
     console.log('[E2E] Light/Dark theme switch verified');
 
-    // Test Profile Page
-    await mobileNav.getByRole('link', { name: 'Profile' }).click();
+    // Test Profile Page via TopBar quick icon
+    await page.getByRole('link', { name: 'Profile' }).first().click();
     await page.waitForURL('**/profile');
     await expect(page.getByText('Personal Information')).toBeVisible();
 
@@ -196,8 +226,8 @@ async function runE2E() {
     await page.getByLabel('Password').fill(password);
     await page.getByRole('button', { name: 'Sign In' }).click();
     await page.waitForURL((url) => url.pathname === '/');
-
-    await page.getByRole('navigation', { name: 'Mobile Navigation' }).getByRole('link', { name: 'Settings' }).click();
+    await expect(page.getByRole('heading', { name: /Good / })).toBeVisible({ timeout: 10000 });
+    await page.getByRole('banner').getByRole('link', { name: 'Settings' }).click();
     await page.waitForURL('**/settings');
     await page.getByRole('button', { name: 'Delete Account' }).click();
     await page.getByLabel('Enter your password to confirm').fill(password);

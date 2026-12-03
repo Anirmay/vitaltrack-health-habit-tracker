@@ -18,7 +18,7 @@ export function CalendarView({
   showStrikethrough,
   onSelectDate,
 }: CalendarViewProps) {
-  const { year, month, dates, columns, records, dayStatuses, localToday, currentYearMonth, settings } =
+  const { year, month, dates, columns, records, dismissedRecords, dayStatuses, localToday, currentYearMonth, settings } =
     data;
   const startDate = settings.startDate;
   const isFutureMonth = data.yearMonth > currentYearMonth;
@@ -59,6 +59,7 @@ export function CalendarView({
         {dates.map((dateStr) => {
           const dayNum = Number(dateStr.slice(-2));
           const rowRecords = records[dateStr] || {};
+          const rowDismissed = dismissedRecords?.[dateStr] || {};
           const noExercise = Boolean(dayStatuses[dateStr]?.noExercise);
           const isBeforeStart = Boolean(startDate && dateStr < startDate);
           const isDisabled = !startDate || isBeforeStart || isFutureMonth;
@@ -66,6 +67,7 @@ export function CalendarView({
           const isPast = dateStr < localToday;
 
           const completedCols = columns.filter((c) => rowRecords[c.id]);
+          const dismissedCols = columns.filter((c) => !rowRecords[c.id] && rowDismissed[c.id]);
           const eligibleForStrike = isRowStrikethroughEligible({
             dateStr,
             localToday,
@@ -141,6 +143,13 @@ export function CalendarView({
                   <div className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-rose-500/12 text-rose-500">
                     <X className="h-2.5 w-2.5 shrink-0" />
                     <span className="truncate hidden sm:inline">No exercise</span>
+                  </div>
+                )}
+
+                {dismissedCols.length > 0 && !showNoExerciseBadge && (
+                  <div className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-rose-500/12 text-rose-500">
+                    <X className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">{dismissedCols.length} dismissed</span>
                   </div>
                 )}
               </div>

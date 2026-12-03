@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Sparkles, Mail, Lock, User, ArrowRight, Smartphone } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { apiRequest, buildApiUrl, isNativeCapacitor } from '../utils/api';
+import { apiRequest, buildApiUrl, bumpAuthEpoch, isNativeCapacitor } from '../utils/api';
 import type { UserProfile } from '../types';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -51,6 +51,7 @@ export function AuthPage() {
           method: 'POST',
           body: JSON.stringify({ email, password }),
         });
+        bumpAuthEpoch();
         setUser(res.user);
         showToast(`Welcome back, ${res.user.fullName.split(' ')[0]}!`, 'success');
         navigate('/');
@@ -64,6 +65,7 @@ export function AuthPage() {
             timezone: detectedTz,
           }),
         });
+        bumpAuthEpoch();
         setUser(res.user);
         showToast('Account created! Let’s build your daily streaks.', 'success');
         navigate('/');

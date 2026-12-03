@@ -26,6 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { useClock } from '../context/ClockContext';
 import { useToast } from '../context/ToastContext';
 import { apiRequest } from '../utils/api';
+import { getLocalDashboardData, toggleRecordLocal, setNoExerciseLocal } from '../utils/localDb';
 import { loadOfflineReadCache, saveOfflineReadCache } from '../utils/offlineQueue';
 import { formatTimeString } from '../utils/date';
 import { Card } from '../components/ui/Card';
@@ -76,24 +77,33 @@ export function DashboardPage() {
 
   const loadDashboard = useCallback(async () => {
     if (user) {
-      const cached = loadOfflineReadCache<DashboardData>(user.id, 'dashboard');
-      if (cached && !data) setData(cached);
+      const localDash = await getLocalDashboardData(user.id, user.timezone);
+      if (
+        localDash.categories.meal.startDate ||
+        localDash.categories.protein.startDate ||
+        localDash.categories.exercise.startDate
+      ) {
+        setData(localDash);
+        setLoading(false);
+      } else {
+        const cached = loadOfflineReadCache<DashboardData>(user.id, 'dashboard');
+        if (cached && !data) setData(cached);
+      }
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setLoading(false);
+      return;
     }
     try {
       const res = await apiRequest<DashboardData>('/api/dashboard');
       setData(res);
       if (user) saveOfflineReadCache(user.id, 'dashboard', res);
-    } catch (err) {
-      const cached = user ? loadOfflineReadCache<DashboardData>(user.id, 'dashboard') : null;
-      if (cached) {
-        setData(cached);
-      } else {
-        showToast((err as Error).message || 'Failed to load dashboard', 'error');
-      }
+    } catch {
+      // Local SQLite / offline cache already loaded cleanly
     } finally {
       setLoading(false);
     }
-  }, [user, showToast]);
+  }, [user]);
 
   useEffect(() => {
     loadDashboard();
@@ -111,12 +121,20 @@ export function DashboardPage() {
     nextCompleted: boolean,
   ) => {
     if (!data) return;
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await toggleRecordLocal(user.id, category, columnId, data.localToday, nextCompleted, false, isOffline);
+    }
+    if (isOffline) {
+      showToast('Saved offline — will sync automatically.', 'info');
+      await loadDashboard();
+      return;
+    }
     try {
-      const result = await apiRequest<{ ok: boolean; queuedOffline?: boolean }>(
+      await apiRequest<{ ok: boolean }>(
         `/api/tracking/${category}/record`,
         {
           method: 'PUT',
-          queueOffline: true,
           body: JSON.stringify({
             columnId,
             recordDate: data.localToday,
@@ -124,36 +142,48 @@ export function DashboardPage() {
           }),
         },
       );
-      if (result.queuedOffline) {
-        window.dispatchEvent(new CustomEvent('vitaltrack:queue-updated'));
-        showToast('Saved offline — will sync automatically.', 'info');
-      }
       window.dispatchEvent(
         new CustomEvent('vitaltrack:reminders-dirty', {
           detail: { columnId, recordDate: data.localToday, completed: nextCompleted },
         }),
       );
       await loadDashboard();
-    } catch (err) {
-      showToast((err as Error).message, 'error');
+    } catch {
+      if (user) {
+        await toggleRecordLocal(user.id, category, columnId, data.localToday, nextCompleted, false, true);
+      }
+      showToast('Saved offline — will sync automatically.', 'info');
+      await loadDashboard();
     }
   };
 
   const handleQuickNoExercise = async () => {
     if (!data) return;
     const next = !data.categories.exercise.noExerciseToday;
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await setNoExerciseLocal(user.id, data.localToday, next, isOffline);
+    }
+    if (isOffline) {
+      showToast('Saved offline — will sync automatically.', 'info');
+      await loadDashboard();
+      return;
+    }
     try {
       await apiRequest('/api/tracking/exercise/day-status', {
         method: 'PUT',
-        queueOffline: true,
         body: JSON.stringify({
           recordDate: data.localToday,
           noExercise: next,
         }),
       });
       await loadDashboard();
-    } catch (err) {
-      showToast((err as Error).message, 'error');
+    } catch {
+      if (user) {
+        await setNoExerciseLocal(user.id, data.localToday, next, true);
+      }
+      showToast('Saved offline — will sync automatically.', 'info');
+      await loadDashboard();
     }
   };
 

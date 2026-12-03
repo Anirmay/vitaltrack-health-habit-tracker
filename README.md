@@ -1,27 +1,18 @@
-# VitalTrack — Daily Health & Habit Tracking PWA
+# VitalTrack — Daily Health, Habit & Reminder Android App (v2.0.0)
 
-A production-ready, installable Progressive Web App (PWA) for tracking daily **Meals**, **Protein-rich Foods**, and **Exercise** with automatic midnight strikethrough, compact monthly Calendar View, column-level settings, and real Web Push notifications.
+An offline-first **Android application** (Capacitor + native Java SQLite/AlarmManager/WorkManager) backed by PostgreSQL for cross-device sync, tracking daily **Meals**, **Protein-rich Foods**, **Exercise**, and **Independent Reminders**.
 
-## Features
+## Features (v2.0.0)
 
-- **Three Dedicated Tracking Categories**:
-  - **Meal Check**: Default `Noon Meal` and `Night Meal` columns, monthly generation, leap-year support, past corrections, and future-month protection.
-  - **Daily Protein Check**: Starts with Date + `Add Column (+)`, unlimited custom food columns, sticky Date column with horizontal scrolling, rename/reorder/archive/delete with historical data preservation.
-  - **Daily Exercise**: Default `Upper Body`, `Leg`, and `Belly` columns, multi-select exercises, and explicit `No Exercise` tracking (`✗` on past/no-exercise days).
-- **Automatic Midnight Strikethrough**:
-  - Evaluates per category in the user's configured timezone at 12:00 AM.
-  - Strikes through any past row with at least 1 completed task (even if partial), never strikes through today/future/0-completion rows, and dynamically removes strikethrough if tasks are unchecked.
-  - Includes a per-category **Show / Hide Strikethrough** visibility toggle that never mutates saved records.
-- **Dual Viewing Modes**:
-  - Instant switching between **Table View** and compact **Calendar View** (7-column grid, colored task chips, `+N more` overflow, clickable day detail sheet/modal), synchronized via PostgreSQL.
-- **Dashboard & Live Clock**:
-  - Real-time clock updating every second in user's timezone (`12h`/`24h`), progress rings, current & longest streaks, 14-day Recharts trend chart, quick task completion buttons, and upcoming reminders.
-- **Real Web Push Notifications**:
-  - Service Worker (`public/sw.js`) + `web-push` VAPID backend + PostgreSQL deduplication (`notification_deliveries`) + automatic skipping for tasks already completed today.
-- **Authentication & Privacy**:
-  - Email/password signup & login (`bcryptjs` 12 rounds), HttpOnly DB-backed session cookies, password reset flow, profile editing, optional Google OAuth 2.0, and strict user-scoped API queries.
-- **PWA & Offline Sync**:
-  - Web App Manifest, custom icons, offline asset & API caching, and IndexedDB mutation queue (`offlineQueue.ts`) that syncs automatically when connectivity returns.
+- **Three Dedicated Habit Categories + Independent Reminders**:
+  - **Meal Check**, **Daily Protein Check**, and **Daily Exercise** with automatic midnight strikethrough, Table View, Calendar View, and per-column reminders.
+  - **Reminders (`/reminders`)**: Independent reminders (`Once`, `Daily`, `Selected Weekdays`, `Weekly`, `Monthly`, `Yearly`, `Custom Interval`, with optional end date or infinite scheduling) and `Upcoming`, `Completed`, `Missed`, `Dismissed`, and `All` views.
+- **Normal & Hard Reminder Levels**:
+  - Choose `Normal` notifications or `Hard` full-screen lock-screen overlays (`ReminderActivity`) with adjustable **Snooze** (`-`/`+` 1–60m), **Complete** (`✓`), and **Dismiss** (`✗` without fake strikethrough).
+- **Custom Sounds & Reminder Wallpapers**:
+  - Built-in WAV tones, Android system notification/alarm/ringtone sounds, custom audio file picker, volume/vibration/duration controls, dynamic Android 8+ notification channels, and customizable gradient/solid/gallery photo wallpapers (brightness, blur, scrim).
+- **Offline-First SQLite + Cloud Sync + Encrypted Backups**:
+  - Local `vitaltrack.db` shared cleanly with native AlarmManager receivers & WorkManager background cloud sync (`CloudSyncWorker`), Android Keystore AES-256-GCM session token storage, and offline `.json`, AES-GCM password-encrypted `.vtbak.json`, `.zip`, and per-category `.csv` export/restore.
 
 ## Tech Stack
 

@@ -8,11 +8,25 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
-import type { CategoryType, MonthData, TrackingColumn, ViewMode } from '../../types';
+import type {
+  CategoryType,
+  MonthData,
+  NotificationLevel,
+  TrackingColumn,
+  ViewMode,
+} from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useClock } from '../../context/ClockContext';
 import { useToast } from '../../context/ToastContext';
 import { apiRequest } from '../../utils/api';
+import {
+  applySnapshotToLocal,
+  getLocalMonthData,
+  setNoExerciseLocal,
+  toggleRecordLocal,
+  updateCategorySettingsLocal,
+  upsertColumnLocal,
+} from '../../utils/localDb';
 import { loadOfflineReadCache, saveOfflineReadCache } from '../../utils/offlineQueue';
 import { formatMonthTitle } from '../../utils/date';
 import { Button } from '../ui/Button';
@@ -53,32 +67,74 @@ export function CategoryTrackerPage({
   const fetchMonth = useCallback(async () => {
     const cacheKey = `month_${category}_${year}_${month}`;
     if (user) {
-      const cached = loadOfflineReadCache<MonthData>(user.id, cacheKey);
-      if (cached && !data) {
-        setData(cached);
-        if (cached.settings.defaultView) setViewMode(cached.settings.defaultView);
+      const localMd = await getLocalMonthData(user.id, category, year, month, user.timezone);
+      if (localMd.columns.length > 0 || localMd.settings.startDate) {
+        setData(localMd);
+        if (localMd.settings.defaultView) setViewMode(localMd.settings.defaultView);
+        setLoading(false);
+      } else {
+        const cached = loadOfflineReadCache<MonthData>(user.id, cacheKey);
+        if (cached && !data) {
+          setData(cached);
+          if (cached.settings.defaultView) setViewMode(cached.settings.defaultView);
+        }
       }
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setLoading(false);
+      return;
     }
     try {
       const res = await apiRequest<MonthData>(
         `/api/tracking/${category}/month?year=${year}&month=${month}`,
       );
       setData(res);
-      if (user) saveOfflineReadCache(user.id, cacheKey, res);
+      if (user) {
+        saveOfflineReadCache(user.id, cacheKey, res);
+        // Hydrate local SQLite from server month payload if local has no pending edits for these columns
+        const recs = Object.entries(res.records).flatMap(([recordDate, colMap]) =>
+          Object.entries(colMap).map(([columnId, completed]) => ({
+            id: `${columnId}:${recordDate}`,
+            category,
+            columnId,
+            recordDate,
+            completed: Boolean(completed),
+            dismissed: Boolean(res.dismissedRecords?.[recordDate]?.[columnId]),
+            completedAt: null,
+            updatedAt: new Date().toISOString(),
+            version: 1,
+          })),
+        );
+        const dayStatuses = Object.entries(res.dayStatuses).map(([recordDate, st]) => ({
+          category,
+          recordDate,
+          noExercise: st.noExercise,
+          updatedAt: new Date().toISOString(),
+        }));
+        void applySnapshotToLocal(
+          user.id,
+          {
+            user,
+            extendedPreferences: undefined as never,
+            categories: [{ category, ...res.settings }],
+            columns: res.columns,
+            records: recs,
+            dayStatuses,
+            reminders: [],
+            occurrences: [],
+          },
+          'merge',
+        );
+      }
       if (res.settings.defaultView) {
         setViewMode(res.settings.defaultView);
       }
-    } catch (err) {
-      const cached = user ? loadOfflineReadCache<MonthData>(user.id, cacheKey) : null;
-      if (cached) {
-        setData(cached);
-      } else {
-        showToast((err as Error).message || 'Failed to load tracker data', 'error');
-      }
+    } catch {
+      // Offline fallback already loaded from SQLite / cache
     } finally {
       setLoading(false);
     }
-  }, [category, year, month, user, showToast]);
+  }, [category, year, month, user]);
 
   useEffect(() => {
     setLoading(true);
@@ -115,10 +171,20 @@ export function CategoryTrackerPage({
   };
 
   const handleSelectStartDate = async (startDate: string) => {
-    await apiRequest(`/api/tracking/${category}/settings`, {
-      method: 'PATCH',
-      body: JSON.stringify({ startDate }),
-    });
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await updateCategorySettingsLocal(user.id, category, { startDate }, isOffline);
+    }
+    if (!isOffline) {
+      try {
+        await apiRequest(`/api/tracking/${category}/settings`, {
+          method: 'PATCH',
+          body: JSON.stringify({ startDate }),
+        });
+      } catch {
+        if (user) await updateCategorySettingsLocal(user.id, category, { startDate }, true);
+      }
+    }
     const [sy, sm] = startDate.split('-').map(Number);
     setYear(sy);
     setMonth(sm);
@@ -132,6 +198,11 @@ export function CategoryTrackerPage({
     setData((prev) =>
       prev ? { ...prev, settings: { ...prev.settings, showStrikethrough: next } } : prev,
     );
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await updateCategorySettingsLocal(user.id, category, { showStrikethrough: next }, isOffline);
+    }
+    if (isOffline) return;
     try {
       await apiRequest(`/api/tracking/${category}/settings`, {
         method: 'PATCH',
@@ -146,6 +217,11 @@ export function CategoryTrackerPage({
   const handleSwitchView = async () => {
     const next: ViewMode = viewMode === 'table' ? 'calendar' : 'table';
     setViewMode(next);
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await updateCategorySettingsLocal(user.id, category, { defaultView: next }, isOffline);
+    }
+    if (isOffline) return;
     try {
       await apiRequest(`/api/tracking/${category}/settings`, {
         method: 'PATCH',
@@ -162,39 +238,59 @@ export function CategoryTrackerPage({
     completed: boolean,
   ) => {
     if (!data) return;
-    // Optimistic update
     setData((prev) => {
       if (!prev) return prev;
       const nextRecords = { ...prev.records };
       nextRecords[dateStr] = { ...(nextRecords[dateStr] || {}), [columnId]: completed };
+      const nextDismissed = { ...(prev.dismissedRecords || {}) };
+      if (completed && nextDismissed[dateStr]?.[columnId]) {
+        nextDismissed[dateStr] = { ...nextDismissed[dateStr], [columnId]: false };
+      }
       const nextStatuses = { ...prev.dayStatuses };
       if (category === 'exercise' && completed) {
         nextStatuses[dateStr] = { noExercise: false };
       }
-      return { ...prev, records: nextRecords, dayStatuses: nextStatuses };
+      return {
+        ...prev,
+        records: nextRecords,
+        dismissedRecords: nextDismissed,
+        dayStatuses: nextStatuses,
+      };
     });
 
-    try {
-      const result = await apiRequest<{ ok: boolean; queuedOffline?: boolean }>(
-        `/api/tracking/${category}/record`,
-        {
-          method: 'PUT',
-          queueOffline: true,
-          body: JSON.stringify({ columnId, recordDate: dateStr, completed }),
-        },
-      );
-      if (result.queuedOffline) {
-        window.dispatchEvent(new CustomEvent('vitaltrack:queue-updated'));
-        showToast('Saved offline — will sync automatically.', 'info');
-      }
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await toggleRecordLocal(user.id, category, columnId, dateStr, completed, false, isOffline);
+    }
+
+    if (isOffline) {
+      showToast('Saved offline — will sync automatically.', 'info');
       window.dispatchEvent(
         new CustomEvent('vitaltrack:reminders-dirty', {
           detail: { columnId, recordDate: dateStr, completed },
         }),
       );
-    } catch (err) {
-      showToast((err as Error).message, 'error');
-      fetchMonth();
+      return;
+    }
+
+    try {
+      await apiRequest<{ ok: boolean }>(
+        `/api/tracking/${category}/record`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ columnId, recordDate: dateStr, completed, dismissed: false }),
+        },
+      );
+      window.dispatchEvent(
+        new CustomEvent('vitaltrack:reminders-dirty', {
+          detail: { columnId, recordDate: dateStr, completed },
+        }),
+      );
+    } catch {
+      if (user) {
+        await toggleRecordLocal(user.id, category, columnId, dateStr, completed, false, true);
+      }
+      showToast('Saved offline — will sync automatically.', 'info');
     }
   };
 
@@ -215,23 +311,31 @@ export function CategoryTrackerPage({
       };
     });
 
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user) {
+      await setNoExerciseLocal(user.id, dateStr, noExercise, isOffline);
+    }
+
+    if (isOffline) {
+      showToast('Saved offline — will sync automatically.', 'info');
+      window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
+      return;
+    }
+
     try {
-      const result = await apiRequest<{ ok: boolean; queuedOffline?: boolean }>(
+      await apiRequest<{ ok: boolean }>(
         '/api/tracking/exercise/day-status',
         {
           method: 'PUT',
-          queueOffline: true,
           body: JSON.stringify({ recordDate: dateStr, noExercise }),
         },
       );
-      if (result.queuedOffline) {
-        window.dispatchEvent(new CustomEvent('vitaltrack:queue-updated'));
-        showToast('Saved offline — will sync automatically.', 'info');
-      }
       window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
-    } catch (err) {
-      showToast((err as Error).message, 'error');
-      fetchMonth();
+    } catch {
+      if (user) {
+        await setNoExerciseLocal(user.id, dateStr, noExercise, true);
+      }
+      showToast('Saved offline — will sync automatically.', 'info');
     }
   };
 
@@ -240,13 +344,23 @@ export function CategoryTrackerPage({
     color: string;
     reminderTime: string | null;
     notificationEnabled: boolean;
+    notificationLevel: NotificationLevel;
+    soundUri: string | null;
+    soundName: string | null;
   }) => {
-    await apiRequest(`/api/tracking/${category}/columns`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
+    const res = await apiRequest<{ column: TrackingColumn }>(
+      `/api/tracking/${category}/columns`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+    if (user && res.column) {
+      await upsertColumnLocal(user.id, res.column, false);
+    }
     showToast(`Added "${input.name}"`, 'success');
     await fetchMonth();
+    window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
   };
 
   const handleSaveColumn = async (
@@ -256,12 +370,28 @@ export function CategoryTrackerPage({
       color: string;
       reminderTime: string | null;
       notificationEnabled: boolean;
+      notificationLevel: NotificationLevel;
+      soundUri: string | null;
+      soundName: string | null;
     },
   ) => {
-    await apiRequest(`/api/tracking/columns/${columnId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    });
+    const existingCol = data?.columns.find((c) => c.id === columnId);
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (user && existingCol) {
+      await upsertColumnLocal(user.id, { ...existingCol, ...updates }, isOffline);
+    }
+    if (!isOffline) {
+      try {
+        await apiRequest(`/api/tracking/columns/${columnId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(updates),
+        });
+      } catch {
+        if (user && existingCol) {
+          await upsertColumnLocal(user.id, { ...existingCol, ...updates }, true);
+        }
+      }
+    }
     showToast('Column settings updated', 'success');
     await fetchMonth();
     window.dispatchEvent(new CustomEvent('vitaltrack:reminders-dirty'));
@@ -512,6 +642,7 @@ export function CategoryTrackerPage({
           category={category}
           columns={data.columns}
           dayRecords={selectedDay ? data.records[selectedDay] || {} : {}}
+          dayDismissed={selectedDay ? data.dismissedRecords?.[selectedDay] || {} : {}}
           noExercise={selectedDay ? Boolean(data.dayStatuses[selectedDay]?.noExercise) : false}
           localToday={data.localToday}
           startDate={data.settings.startDate}

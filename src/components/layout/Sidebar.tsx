@@ -5,6 +5,7 @@ import {
   UtensilsCrossed,
   Egg,
   Dumbbell,
+  Bell,
   Settings,
   User,
   PanelLeftClose,
@@ -23,6 +24,7 @@ const navItems = [
   { to: '/meal', label: 'Meal Check', icon: UtensilsCrossed },
   { to: '/protein', label: 'Daily Protein', icon: Egg },
   { to: '/exercise', label: 'Daily Exercise', icon: Dumbbell },
+  { to: '/reminders', label: 'Reminders', icon: Bell },
   { to: '/settings', label: 'Settings', icon: Settings },
   { to: '/profile', label: 'Profile', icon: User },
 ];

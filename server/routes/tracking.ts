@@ -81,6 +81,7 @@ trackingRouter.put('/:category/record', async (req, res, next) => {
         columnId: z.string().uuid(),
         recordDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         completed: z.boolean(),
+        dismissed: z.boolean().optional(),
       })
       .parse(req.body);
 
@@ -120,6 +121,9 @@ trackingRouter.post('/:category/columns', async (req, res, next) => {
           .nullable()
           .optional(),
         notificationEnabled: z.boolean().optional(),
+        notificationLevel: z.enum(['normal', 'hard']).optional(),
+        soundUri: z.string().max(500).nullable().optional(),
+        soundName: z.string().max(120).nullable().optional(),
       })
       .parse(req.body);
 
@@ -143,6 +147,9 @@ trackingRouter.patch('/columns/:columnId', async (req, res, next) => {
           .nullable()
           .optional(),
         notificationEnabled: z.boolean().optional(),
+        notificationLevel: z.enum(['normal', 'hard']).optional(),
+        soundUri: z.string().max(500).nullable().optional(),
+        soundName: z.string().max(120).nullable().optional(),
         displayOrder: z.number().int().min(0).optional(),
         isArchived: z.boolean().optional(),
       })

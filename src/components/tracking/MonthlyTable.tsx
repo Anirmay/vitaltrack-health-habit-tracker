@@ -41,7 +41,7 @@ export function MonthlyTable({
   onOpenAddColumn,
   onOpenDayDetail,
 }: MonthlyTableProps) {
-  const { dates, columns, records, dayStatuses, localToday, currentYearMonth, settings } = data;
+  const { dates, columns, records, dismissedRecords, dayStatuses, localToday, currentYearMonth, settings } = data;
   const startDate = settings.startDate;
   const isFutureMonth = data.yearMonth > currentYearMonth;
 
@@ -82,6 +82,11 @@ export function MonthlyTable({
                           <div className="flex items-center gap-1 text-[10px] font-normal text-violet-600 dark:text-violet-400">
                             <Bell className="h-2.5 w-2.5" />
                             <span>{formatTimeString(col.reminderTime, timeFormat)}</span>
+                            {col.notificationLevel === 'hard' && (
+                              <span className="rounded bg-rose-500/15 px-1 text-[9px] font-bold uppercase text-rose-500">
+                                Hard
+                              </span>
+                            )}
                           </div>
                         ) : null}
                       </div>
@@ -128,6 +133,7 @@ export function MonthlyTable({
           <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
             {dates.map((dateStr) => {
               const rowRecords = records[dateStr] || {};
+              const rowDismissed = dismissedRecords?.[dateStr] || {};
               const noExercise = Boolean(dayStatuses[dateStr]?.noExercise);
               const isBeforeStart = Boolean(startDate && dateStr < startDate);
               const isDisabled = !startDate || isBeforeStart || isFutureMonth;
@@ -199,12 +205,15 @@ export function MonthlyTable({
 
                   {columns.map((col) => {
                     const checked = Boolean(rowRecords[col.id]);
+                    const isDismissed = !checked && Boolean(rowDismissed[col.id]);
                     const cellDisabled = isDisabled || col.isArchived;
 
                     // Determine visual state for uncompleted cells
                     let showMissedCross = false;
                     if (!checked && !isDisabled) {
-                      if (category === 'meal' && isPast) {
+                      if (isDismissed) {
+                        showMissedCross = true;
+                      } else if (category === 'meal' && isPast) {
                         showMissedCross = true;
                       } else if (
                         category === 'exercise' &&
@@ -225,7 +234,13 @@ export function MonthlyTable({
                             disabled={cellDisabled}
                             onClick={() => onToggleTask(col.id, dateStr, !checked)}
                             aria-label={`${col.name} on ${dateStr}: ${
-                              checked ? 'Completed' : showMissedCross ? 'Missed' : 'Pending'
+                              checked
+                                ? 'Completed'
+                                : isDismissed
+                                  ? 'Dismissed'
+                                  : showMissedCross
+                                    ? 'Missed'
+                                    : 'Pending'
                             }`}
                             className={`h-9 w-9 rounded-xl flex items-center justify-center border transition-all duration-150 ${
                               checked

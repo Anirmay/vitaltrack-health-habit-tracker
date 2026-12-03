@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Download, X } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
 import { TopBar } from './TopBar';
 import { flushOfflineMutations, getPendingMutationCount } from '../../utils/offlineQueue';
 import { buildApiUrl, getNativeAuthHeaders, isNativeCapacitor } from '../../utils/api';
+import { getLocalStorageStats } from '../../utils/localDb';
+import { syncWithCloud } from '../../utils/syncEngine';
 import { type AppUpdateInfo, notifyUpdateIfAvailable } from '../../utils/appVersion';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -22,10 +24,31 @@ export function AppShell() {
   const { user } = useAuth();
   const { showToast } = useToast();
   const syncInFlightRef = useRef(false);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const { pathname } = useLocation();
+
+  // Ensure every page navigation opens at the very top smoothly
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [pathname]);
+
+  const computePendingTotal = useCallback(async () => {
+    if (!user) return 0;
+    const [legacyCount, localStats] = await Promise.all([
+      getPendingMutationCount(),
+      getLocalStorageStats(user.id),
+    ]);
+    return legacyCount + localStats.pendingSyncCount;
+  }, [user]);
 
   const syncPending = useCallback(async () => {
     if (!user || syncInFlightRef.current) return;
-    const count = await getPendingMutationCount();
+    const count = await computePendingTotal();
     setPendingCount(count);
     if (count > 0 && navigator.onLine) {
       syncInFlightRef.current = true;
@@ -36,9 +59,11 @@ export function AppShell() {
           buildApiUrl,
           getNativeAuthHeaders(),
         );
-        setPendingCount(res.remaining);
-        if (res.synced > 0) {
-          showToast(`Synced ${res.synced} offline update${res.synced > 1 ? 's' : ''}.`, 'success');
+        const cloudRes = await syncWithCloud(user.id, 'normal');
+        const totalSynced = res.synced + cloudRes.pushed;
+        setPendingCount(await computePendingTotal());
+        if (totalSynced > 0) {
+          showToast(`Synced ${totalSynced} offline update${totalSynced > 1 ? 's' : ''}.`, 'success');
           window.dispatchEvent(new CustomEvent('vitaltrack:synced'));
         }
       } finally {
@@ -46,7 +71,7 @@ export function AppShell() {
         setIsSyncing(false);
       }
     }
-  }, [user, showToast]);
+  }, [user, showToast, computePendingTotal]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -57,7 +82,11 @@ export function AppShell() {
       setIsOnline(false);
     };
     const handleQueueUpdated = async () => {
-      setPendingCount(await getPendingMutationCount());
+      const nextCount = await computePendingTotal();
+      setPendingCount(nextCount);
+      if (nextCount > 0 && navigator.onLine) {
+        void syncPending();
+      }
     };
 
     window.addEventListener('online', handleOnline);
@@ -77,7 +106,7 @@ export function AppShell() {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('vitaltrack:queue-updated', handleQueueUpdated);
     };
-  }, [syncPending]);
+  }, [syncPending, computePendingTotal]);
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-[#070a10] text-slate-900 dark:text-slate-100">
@@ -119,7 +148,10 @@ export function AppShell() {
           </div>
         )}
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+        <main
+          ref={mainRef}
+          className="flex-1 px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-8 max-w-7xl w-full mx-auto"
+        >
           <Outlet />
         </main>
       </div>

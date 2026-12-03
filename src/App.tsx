@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
@@ -25,6 +25,9 @@ const ProteinPage = lazy(() =>
 );
 const ExercisePage = lazy(() =>
   import('./pages/ExercisePage').then((m) => ({ default: m.ExercisePage })),
+);
+const RemindersPage = lazy(() =>
+  import('./pages/RemindersPage').then((m) => ({ default: m.RemindersPage })),
 );
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
@@ -127,9 +130,14 @@ function NativeAlarmSync() {
         scheduleSync(false);
       }
     };
+    const onNativeUpdated = () => {
+      window.dispatchEvent(new CustomEvent('vitaltrack:synced'));
+      scheduleSync(true);
+    };
 
     window.addEventListener('vitaltrack:reminders-dirty', onDirty);
     window.addEventListener('vitaltrack:synced', onSynced);
+    window.addEventListener('vitaltrackNativeUpdated', onNativeUpdated);
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
@@ -137,11 +145,20 @@ function NativeAlarmSync() {
       if (debounceTimer) clearTimeout(debounceTimer);
       window.removeEventListener('vitaltrack:reminders-dirty', onDirty);
       window.removeEventListener('vitaltrack:synced', onSynced);
+      window.removeEventListener('vitaltrackNativeUpdated', onNativeUpdated);
       document.removeEventListener('visibilitychange', onVisible);
       void listenerPromise.then((h) => h.remove());
     };
   }, [user, navigate]);
 
+  return null;
+}
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname]);
   return null;
 }
 
@@ -152,6 +169,7 @@ export function App() {
         <AuthProvider>
           <ClockProvider>
             <BrowserRouter>
+              <ScrollToTop />
               <NativeAlarmSync />
               <Suspense fallback={<PageLoader />}>
                 <Routes>
@@ -175,6 +193,7 @@ export function App() {
                     <Route path="/meal" element={<MealPage />} />
                     <Route path="/protein" element={<ProteinPage />} />
                     <Route path="/exercise" element={<ExercisePage />} />
+                    <Route path="/reminders" element={<RemindersPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/profile" element={<ProfilePage />} />
                   </Route>

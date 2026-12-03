@@ -13,6 +13,7 @@ import { dashboardRouter } from './routes/dashboard.js';
 import { downloadsRouter } from './routes/downloads.js';
 import { healthRouter } from './routes/health.js';
 import { settingsRouter } from './routes/settings.js';
+import { syncRouter } from './routes/sync.js';
 import { trackingRouter } from './routes/tracking.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/tracking', trackingRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/downloads', downloadsRouter);
+  app.use('/api/sync', syncRouter);
 
   const distDir = path.resolve(__dirname, '../dist');
   app.use('/assets', express.static(path.join(distDir, 'assets')));

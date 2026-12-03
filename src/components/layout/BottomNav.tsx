@@ -5,8 +5,7 @@ import {
   UtensilsCrossed,
   Egg,
   Dumbbell,
-  Settings,
-  User,
+  Bell,
 } from 'lucide-react';
 
 const mobileItems = [
@@ -14,8 +13,7 @@ const mobileItems = [
   { to: '/meal', label: 'Meals', icon: UtensilsCrossed },
   { to: '/protein', label: 'Protein', icon: Egg },
   { to: '/exercise', label: 'Exercise', icon: Dumbbell },
-  { to: '/settings', label: 'Settings', icon: Settings },
-  { to: '/profile', label: 'Profile', icon: User },
+  { to: '/reminders', label: 'Reminders', icon: Bell },
 ];
 
 export function BottomNav() {
@@ -24,7 +22,7 @@ export function BottomNav() {
       aria-label="Mobile Navigation"
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-[#0b0f17]/95 backdrop-blur-lg pb-safe"
     >
-      <div className="grid grid-cols-6 h-16 max-w-xl mx-auto">
+      <div className="grid grid-cols-5 h-16 max-w-xl mx-auto">
         {mobileItems.map((item) => {
           const Icon = item.icon;
           return (

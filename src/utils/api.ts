@@ -22,6 +22,11 @@ export function getNativeAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+export function getNativeSessionToken(): string | null {
+  if (!isNativeCapacitor() || typeof localStorage === 'undefined') return null;
+  return localStorage.getItem(NATIVE_TOKEN_KEY);
+}
+
 export function setNativeSessionToken(token?: string | null): void {
   if (!isNativeCapacitor()) return;
   if (token) {
@@ -29,6 +34,17 @@ export function setNativeSessionToken(token?: string | null): void {
   } else {
     localStorage.removeItem(NATIVE_TOKEN_KEY);
   }
+}
+
+let currentAuthEpoch = 0;
+
+export function bumpAuthEpoch(): number {
+  currentAuthEpoch += 1;
+  return currentAuthEpoch;
+}
+
+export function getAuthEpoch(): number {
+  return currentAuthEpoch;
 }
 
 export class ApiError extends Error {
@@ -47,10 +63,12 @@ export async function apiRequest<T = unknown>(
   options: RequestInit & { queueOffline?: boolean } = {},
 ): Promise<T> {
   const { queueOffline, headers, ...rest } = options;
+  const requestEpoch = currentAuthEpoch;
 
   try {
     const res = await fetch(buildApiUrl(url), {
       ...rest,
+      signal: rest.signal || (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(12000) : undefined),
       credentials: 'include',
       headers: {
         ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
@@ -62,9 +80,9 @@ export async function apiRequest<T = unknown>(
     const isJson = res.headers.get('content-type')?.includes('application/json');
     const data = isJson ? await res.json() : null;
 
-    if (res.status === 401) {
+    if (res.status === 401 && requestEpoch === currentAuthEpoch && !url.includes('/api/auth/me')) {
       setNativeSessionToken(null);
-      await clearUserOfflineData();
+      window.dispatchEvent(new CustomEvent('vitaltrack:unauthorized'));
     }
 
     if (!res.ok) {

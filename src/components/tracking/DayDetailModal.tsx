@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Ban } from 'lucide-react';
+import { Check, Ban, X } from 'lucide-react';
 import type { CategoryType, TrackingColumn } from '../../types';
 import { formatDisplayDate, getWeekdayShort, isRowStrikethroughEligible } from '../../utils/date';
 import { Modal } from '../ui/Modal';
@@ -10,6 +10,7 @@ interface DayDetailModalProps {
   category: CategoryType;
   columns: TrackingColumn[];
   dayRecords: Record<string, boolean>;
+  dayDismissed?: Record<string, boolean>;
   noExercise: boolean;
   localToday: string;
   startDate: string | null;
@@ -27,6 +28,7 @@ export function DayDetailModal({
   category,
   columns,
   dayRecords,
+  dayDismissed = {},
   noExercise,
   localToday,
   startDate,
@@ -40,7 +42,7 @@ export function DayDetailModal({
   if (!dateStr) return null;
 
   const activeColumns = columns.filter(
-    (c) => !c.isArchived || dayRecords[c.id] !== undefined,
+    (c) => !c.isArchived || dayRecords[c.id] !== undefined || dayDismissed[c.id] !== undefined,
   );
   const completedCount = activeColumns.filter((c) => dayRecords[c.id]).length;
   const struck =
@@ -76,6 +78,7 @@ export function DayDetailModal({
           <div className="space-y-2">
             {activeColumns.map((col) => {
               const checked = Boolean(dayRecords[col.id]);
+              const isDismissed = !checked && Boolean(dayDismissed[col.id]);
               const disabled = !isWritable || col.isArchived;
               return (
                 <button
@@ -86,7 +89,9 @@ export function DayDetailModal({
                   className={`w-full flex items-center justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${
                     checked
                       ? 'border-emerald-500/40 bg-emerald-500/10'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#121826] hover:border-slate-300 dark:hover:border-slate-700'
+                      : isDismissed
+                        ? 'border-rose-500/35 bg-rose-500/10'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#121826] hover:border-slate-300 dark:hover:border-slate-700'
                   } ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -104,15 +109,26 @@ export function DayDetailModal({
                       {col.name}
                       {col.isArchived && ' (Archived)'}
                     </span>
+                    {isDismissed && (
+                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500">
+                        Dismissed
+                      </span>
+                    )}
                   </div>
                   <div
                     className={`h-6 w-6 rounded-lg flex items-center justify-center border transition-colors ${
                       checked
                         ? 'bg-emerald-500 border-emerald-500 text-white'
-                        : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0d111a]'
+                        : isDismissed
+                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-500'
+                          : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0d111a]'
                     }`}
                   >
-                    {checked && <Check className="h-4 w-4 stroke-[3]" />}
+                    {checked ? (
+                      <Check className="h-4 w-4 stroke-[3]" />
+                    ) : isDismissed ? (
+                      <X className="h-3.5 w-3.5 stroke-[3]" />
+                    ) : null}
                   </div>
                 </button>
               );

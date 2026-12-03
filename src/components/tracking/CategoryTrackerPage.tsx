@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -63,17 +63,23 @@ export function CategoryTrackerPage({
   const [editingCol, setEditingCol] = useState<TrackingColumn | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const fetchSeqRef = useRef(0);
+
+  const userId = user?.id;
+  const userTz = user?.timezone || 'UTC';
 
   const fetchMonth = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     const cacheKey = `month_${category}_${year}_${month}`;
-    if (user) {
-      const localMd = await getLocalMonthData(user.id, category, year, month, user.timezone);
+    if (userId) {
+      const localMd = await getLocalMonthData(userId, category, year, month, userTz);
+      if (seq !== fetchSeqRef.current) return;
       if (localMd.columns.length > 0 || localMd.settings.startDate) {
         setData(localMd);
         if (localMd.settings.defaultView) setViewMode(localMd.settings.defaultView);
         setLoading(false);
       } else {
-        const cached = loadOfflineReadCache<MonthData>(user.id, cacheKey);
+        const cached = loadOfflineReadCache<MonthData>(userId, cacheKey);
         if (cached && !data) {
           setData(cached);
           if (cached.settings.defaultView) setViewMode(cached.settings.defaultView);
@@ -88,6 +94,7 @@ export function CategoryTrackerPage({
       const res = await apiRequest<MonthData>(
         `/api/tracking/${category}/month?year=${year}&month=${month}`,
       );
+      if (seq !== fetchSeqRef.current) return;
       setData(res);
       if (user) {
         saveOfflineReadCache(user.id, cacheKey, res);
@@ -134,7 +141,7 @@ export function CategoryTrackerPage({
     } finally {
       setLoading(false);
     }
-  }, [category, year, month, user]);
+  }, [category, year, month, userId, userTz]);
 
   useEffect(() => {
     setLoading(true);
@@ -238,6 +245,7 @@ export function CategoryTrackerPage({
     completed: boolean,
   ) => {
     if (!data) return;
+    fetchSeqRef.current += 1;
     setData((prev) => {
       if (!prev) return prev;
       const nextRecords = { ...prev.records };
@@ -296,6 +304,7 @@ export function CategoryTrackerPage({
 
   const handleToggleNoExercise = async (dateStr: string, noExercise: boolean) => {
     if (!data) return;
+    fetchSeqRef.current += 1;
     setData((prev) => {
       if (!prev) return prev;
       const nextRecords = { ...prev.records };

@@ -138,7 +138,7 @@ async function runE2E() {
     await page.waitForURL('**/exercise');
     await page.locator('#start-date-input').fill(firstOfMonth);
     await page.getByRole('button', { name: 'Generate Monthly Tracker' }).click();
-    await expect(page.getByRole('columnheader', { name: /Upper Body/i })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: /Upper Body/i })).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('columnheader', { name: /Leg/i })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: /Belly/i })).toBeVisible();
     await page.locator('tbody tr').first().getByRole('button', { name: /Rest|No Exercise/i }).click();

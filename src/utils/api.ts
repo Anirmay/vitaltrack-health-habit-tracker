@@ -1,5 +1,6 @@
 import { clearUserOfflineData, enqueueOfflineMutation } from './offlineQueue';
 
+const DEFAULT_NATIVE_API_BASE_URL = 'https://vitaltrack-app.onrender.com';
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const NATIVE_TOKEN_KEY = 'vitaltrack_native_session';
 
@@ -11,7 +12,8 @@ export function isNativeCapacitor(): boolean {
 
 export function buildApiUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
-  return `${API_BASE_URL}${path}`;
+  const base = API_BASE_URL || (isNativeCapacitor() ? DEFAULT_NATIVE_API_BASE_URL : '');
+  return `${base}${path}`;
 }
 
 export function getNativeAuthHeaders(): Record<string, string> {

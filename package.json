@@ -1,6 +1,6 @@
 {
   "name": "vitaltrack-health-habit-tracker",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Production-ready personal daily health and habit tracking PWA (Meal Check, Daily Protein Check, Daily Exercise)",
   "type": "module",

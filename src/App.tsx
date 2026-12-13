@@ -135,7 +135,6 @@ function NativeAlarmSync() {
     };
     const onNativeUpdated = () => {
       window.dispatchEvent(new CustomEvent('vitaltrack:synced'));
-      scheduleSync(true);
     };
 
     window.addEventListener('vitaltrack:reminders-dirty', onDirty);

@@ -2,6 +2,11 @@ import React from 'react';
 import { Check, Ban, X } from 'lucide-react';
 import type { CategoryType, TrackingColumn } from '../../types';
 import { formatDisplayDate, getWeekdayShort, isRowStrikethroughEligible } from '../../utils/date';
+import {
+  getNextTaskCellState,
+  getTaskCellState,
+  taskStateToFlags,
+} from '../../utils/taskState';
 import { Modal } from '../ui/Modal';
 
 interface DayDetailModalProps {
@@ -18,7 +23,7 @@ interface DayDetailModalProps {
   dateFormat: string;
   isWritable: boolean;
   onClose: () => void;
-  onToggleTask: (columnId: string, dateStr: string, completed: boolean) => void;
+  onToggleTask: (columnId: string, dateStr: string, completed: boolean, dismissed?: boolean) => void;
   onToggleNoExercise: (dateStr: string, noExercise: boolean) => void;
 }
 
@@ -80,12 +85,17 @@ export function DayDetailModal({
               const checked = Boolean(dayRecords[col.id]);
               const isDismissed = !checked && Boolean(dayDismissed[col.id]);
               const disabled = !isWritable || col.isArchived;
+              const nextFlags = taskStateToFlags(
+                getNextTaskCellState(category, getTaskCellState(checked, isDismissed)),
+              );
               return (
                 <button
                   key={col.id}
                   type="button"
                   disabled={disabled}
-                  onClick={() => onToggleTask(col.id, dateStr, !checked)}
+                  onClick={() =>
+                    onToggleTask(col.id, dateStr, nextFlags.completed, nextFlags.dismissed)
+                  }
                   className={`w-full flex items-center justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${
                     checked
                       ? 'border-emerald-500/40 bg-emerald-500/10'
@@ -111,7 +121,7 @@ export function DayDetailModal({
                     </span>
                     {isDismissed && (
                       <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500">
-                        Dismissed
+                        Not completed
                       </span>
                     )}
                   </div>

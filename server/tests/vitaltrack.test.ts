@@ -16,9 +16,17 @@ import {
   saveLocalAuthSession,
   toggleRecordLocal,
   upsertReminderLocal,
+  upsertColumnLocal,
+  updateCategorySettingsLocal,
   getLocalMonthData,
+  getLocalDashboardData,
   listRemindersLocal,
 } from '../../src/utils/localDb.js';
+import {
+  getTaskCellState,
+  getNextTaskCellState,
+  taskStateToFlags,
+} from '../../src/utils/taskState.js';
 import { DEFAULT_EXTENDED_PREFS } from '../../src/types/index.js';
 
 describe('Date, Leap Year & Timezone Utilities', () => {
@@ -312,5 +320,118 @@ describe('Offline Backup Encryption & Per-User Local SQLite Fallback', () => {
     expect(md1.records['2026-12-03']?.['col-1']).toBe(false);
     expect(await listRemindersLocal('user-1')).toHaveLength(1);
     expect(await listRemindersLocal('user-2')).toHaveLength(0);
+  });
+});
+
+describe('Three-State Checkbox Logic (Meal & Protein vs Exercise)', () => {
+  it('cycles indefinitely Empty -> Completed -> Not completed -> Empty for meal & protein, and 2-state for exercise', () => {
+    for (const cat of ['meal', 'protein'] as const) {
+      let state = getTaskCellState(false, false);
+      expect(state).toBe('pending');
+
+      state = getNextTaskCellState(cat, state);
+      expect(state).toBe('completed');
+      expect(taskStateToFlags(state)).toEqual({ completed: true, dismissed: false });
+
+      state = getNextTaskCellState(cat, state);
+      expect(state).toBe('not_completed');
+      expect(taskStateToFlags(state)).toEqual({ completed: false, dismissed: true });
+
+      state = getNextTaskCellState(cat, state);
+      expect(state).toBe('pending');
+      expect(taskStateToFlags(state)).toEqual({ completed: false, dismissed: false });
+
+      state = getNextTaskCellState(cat, state);
+      expect(state).toBe('completed');
+    }
+
+    let ex = getTaskCellState(false, false);
+    ex = getNextTaskCellState('exercise', ex);
+    expect(ex).toBe('completed');
+    ex = getNextTaskCellState('exercise', ex);
+    expect(ex).toBe('pending');
+    expect(taskStateToFlags(ex)).toEqual({ completed: false, dismissed: false });
+  });
+
+  it('persists all three states separately, excludes red crosses from dashboard completion & strikethrough, and counts only green ticks', async () => {
+    const uid = 'user-3state';
+    await saveLocalAuthSession({
+      id: uid,
+      fullName: 'Three State User',
+      email: '3state@example.com',
+      avatarColor: '#8b5cf6',
+      hasPassword: true,
+      timezone: 'UTC',
+      timeFormat: '12h',
+      dateFormat: 'DD MMM YYYY',
+      theme: 'dark',
+      defaultView: 'table',
+      notificationsEnabled: true,
+      showStrikethrough: true,
+    });
+    const today = getLocalDateParts('UTC').dateStr;
+    await updateCategorySettingsLocal(uid, 'meal', { startDate: '2026-01-01' }, true);
+    await updateCategorySettingsLocal(uid, 'protein', { startDate: '2026-01-01' }, true);
+    await upsertColumnLocal(
+      uid,
+      {
+        id: 'col-m1',
+        category: 'meal',
+        name: 'Noon Meal',
+        color: '#22c55e',
+        displayOrder: 0,
+        reminderTime: null,
+        notificationEnabled: false,
+        notificationLevel: 'normal',
+        isDefault: true,
+        isArchived: false,
+      },
+      true,
+    );
+    await upsertColumnLocal(
+      uid,
+      {
+        id: 'col-p1',
+        category: 'protein',
+        name: 'Soya Bean',
+        color: '#3b82f6',
+        displayOrder: 0,
+        reminderTime: null,
+        notificationEnabled: false,
+        notificationLevel: 'normal',
+        isDefault: true,
+        isArchived: false,
+      },
+      true,
+    );
+
+    // Meal on today: set Not completed (red cross), Protein on today: set Completed (green tick)
+    await toggleRecordLocal(uid, 'meal', 'col-m1', today, false, true, true);
+    await toggleRecordLocal(uid, 'protein', 'col-p1', today, true, false, true);
+
+    const dash = await getLocalDashboardData(uid, 'UTC');
+    expect(dash.categories.meal.todayCompleted).toBe(0);
+    expect(dash.categories.meal.todayPct).toBe(0);
+    expect(dash.categories.meal.activeColumns[0]?.dismissedToday).toBe(true);
+    expect(dash.categories.meal.activeColumns[0]?.completedToday).toBe(false);
+
+    expect(dash.categories.protein.todayCompleted).toBe(1);
+    expect(dash.categories.protein.todayPct).toBe(100);
+    expect(dash.categories.protein.activeColumns[0]?.completedToday).toBe(true);
+    expect(dash.categories.protein.activeColumns[0]?.dismissedToday).toBe(false);
+
+    // Past date with only red cross (0 green ticks) must NOT trigger strikethrough
+    await toggleRecordLocal(uid, 'meal', 'col-m1', '2026-01-02', false, true, true);
+    const mdJan = await getLocalMonthData(uid, 'meal', 2026, 1, 'UTC');
+    expect(mdJan.records['2026-01-02']?.['col-m1']).toBe(false);
+    expect(mdJan.dismissedRecords?.['2026-01-02']?.['col-m1']).toBe(true);
+    expect(
+      isRowStrikethroughEligible({
+        dateStr: '2026-01-02',
+        localToday: '2026-01-05',
+        startDate: '2026-01-01',
+        completedCount: mdJan.records['2026-01-02']?.['col-m1'] ? 1 : 0,
+      }),
+    ).toBe(false);
   });
 });

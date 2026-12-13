@@ -23,10 +23,17 @@ export interface LocalReminderDiagnostics {
   notificationPermission: string;
   exactAlarmStatus: string;
   fullScreenIntentGranted: boolean;
+  canDrawOverlays: boolean;
   ignoringBatteryOptimizations: boolean;
   ringerMode: 'normal' | 'vibrate' | 'silent';
   dndFilter: number;
   dndPolicyAccess: boolean;
+  hardChannelImportance: number;
+  hardChannelLockscreenVisibility: number;
+  lockscreenNotificationsEnabled: boolean;
+  alarmStreamVolume: number;
+  alarmStreamMaxVolume: number;
+  alarmServicePlaying: boolean;
   pendingCount: number;
   entries?: AlarmDiagnosticEntry[];
   logs?: AlarmDiagnosticLogRow[];
@@ -89,10 +96,17 @@ export async function getLocalReminderDiagnostics(
       notificationPermission: 'unsupported',
       exactAlarmStatus: 'unsupported',
       fullScreenIntentGranted: true,
+      canDrawOverlays: false,
       ignoringBatteryOptimizations: true,
       ringerMode: 'normal',
       dndFilter: 1,
       dndPolicyAccess: false,
+      hardChannelImportance: -1,
+      hardChannelLockscreenVisibility: -1000,
+      lockscreenNotificationsEnabled: true,
+      alarmStreamVolume: 0,
+      alarmStreamMaxVolume: 15,
+      alarmServicePlaying: false,
       pendingCount: 0,
       entries: [],
       logs: [],
@@ -109,16 +123,30 @@ export async function getLocalReminderDiagnostics(
   }
 
   let fullScreenIntentGranted = true;
+  let canDrawOverlays = false;
   let ringerMode: 'normal' | 'vibrate' | 'silent' = 'normal';
   let dndFilter = 1;
   let dndPolicyAccess = false;
+  let hardChannelImportance = -1;
+  let hardChannelLockscreenVisibility = -1000;
+  let lockscreenNotificationsEnabled = true;
+  let alarmStreamVolume = 0;
+  let alarmStreamMaxVolume = 15;
+  let alarmServicePlaying = false;
   try {
     const nativeStatus = await SoundPicker.getPermissionStatus();
     fullScreenIntentGranted = nativeStatus.fullScreenIntentGranted;
+    canDrawOverlays = Boolean(nativeStatus.canDrawOverlays);
     exactAlarmStatus = nativeStatus.exactAlarmGranted ? 'granted' : 'denied';
     ringerMode = nativeStatus.ringerMode || 'normal';
     dndFilter = nativeStatus.dndFilter ?? 1;
     dndPolicyAccess = Boolean(nativeStatus.dndPolicyAccess);
+    hardChannelImportance = nativeStatus.hardChannelImportance ?? -1;
+    hardChannelLockscreenVisibility = nativeStatus.hardChannelLockscreenVisibility ?? -1000;
+    lockscreenNotificationsEnabled = nativeStatus.lockscreenNotificationsEnabled ?? true;
+    alarmStreamVolume = nativeStatus.alarmStreamVolume ?? 0;
+    alarmStreamMaxVolume = nativeStatus.alarmStreamMaxVolume ?? 15;
+    alarmServicePlaying = Boolean(nativeStatus.alarmServicePlaying);
   } catch {
     fullScreenIntentGranted = true;
   }
@@ -154,16 +182,33 @@ export async function getLocalReminderDiagnostics(
     notificationPermission: perm.display,
     exactAlarmStatus,
     fullScreenIntentGranted,
+    canDrawOverlays,
     ignoringBatteryOptimizations,
     ringerMode,
     dndFilter,
     dndPolicyAccess,
+    hardChannelImportance,
+    hardChannelLockscreenVisibility,
+    lockscreenNotificationsEnabled,
+    alarmStreamVolume,
+    alarmStreamMaxVolume,
+    alarmServicePlaying,
     pendingCount,
     entries,
     logs,
     androidSdk,
     deviceModel,
   };
+}
+
+export async function openOverlaySettings(): Promise<void> {
+  if (!isNativeCapacitor()) return;
+  await SoundPicker.openOverlaySettings();
+}
+
+export async function openHardChannelSettings(): Promise<void> {
+  if (!isNativeCapacitor()) return;
+  await SoundPicker.openHardChannelSettings();
 }
 
 export async function requestNativeLocalPermissions(): Promise<boolean> {
@@ -216,7 +261,10 @@ export async function triggerTestReminderPreview(
         ? 'Full-screen alarm overlay with Complete, Dismiss, and adjustable Snooze.'
         : 'Standard notification alert with Complete, Dismiss, and Snooze quick actions.',
     soundUri: (level === 'hard' ? ext.hardSoundUri : ext.normalSoundUri) || undefined,
+    vibrationEnabled: ext.vibrationEnabled,
     playInSilent: level === 'hard' ? ext.hardPlayInSilent : ext.normalPlayInSilent,
+    ringingDurationSec: ext.ringingDurationSec,
+    snoozeMinutes: ext.defaultSnoozeMinutes,
     wallpaperType: ext.wallpaperType,
     wallpaperValue: ext.wallpaperValue,
     wallpaperBrightness: ext.wallpaperBrightness,

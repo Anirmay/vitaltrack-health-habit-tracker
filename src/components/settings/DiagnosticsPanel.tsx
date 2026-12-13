@@ -21,6 +21,8 @@ import {
   openDndPolicySettings,
   openExactAlarmSettings,
   openFullScreenIntentSettings,
+  openHardChannelSettings,
+  openOverlaySettings,
   requestNativeLocalPermissions,
   syncAndroidLocalReminders,
   triggerTestReminderPreview,
@@ -51,6 +53,22 @@ function dndLabel(filter: number): string {
   if (filter === 3) return 'Total Silence';
   if (filter === 4) return 'Alarms Only';
   return 'Off (All Allowed)';
+}
+
+function channelImportanceLabel(imp: number): string {
+  if (imp >= 4) return 'High (Urgent / Pop-up)';
+  if (imp === 3) return 'Default';
+  if (imp === 2) return 'Low (Silent)';
+  if (imp === 0) return 'Blocked';
+  return 'Unknown';
+}
+
+function lockscreenVisLabel(vis: number, deviceEnabled: boolean): string {
+  if (!deviceEnabled) return 'Hidden on Lock Screen (Device Setting)';
+  if (vis === 1) return 'Public (Full Details on Lock Screen)';
+  if (vis === 0) return 'Private (Content Hidden)';
+  if (vis === -1) return 'Secret (Blocked on Lock Screen)';
+  return 'System Default';
 }
 
 export function DiagnosticsPanel({ extPrefs }: DiagnosticsPanelProps) {
@@ -109,7 +127,13 @@ export function DiagnosticsPanel({ extPrefs }: DiagnosticsPanelProps) {
             notificationsEnabled: diag.notificationPermission,
             exactAlarmStatus: diag.exactAlarmStatus,
             fullScreenIntentGranted: diag.fullScreenIntentGranted,
+            canDrawOverlays: diag.canDrawOverlays,
             ignoringBatteryOptimizations: diag.ignoringBatteryOptimizations,
+            hardChannelImportance: diag.hardChannelImportance,
+            lockscreenNotificationsEnabled: diag.lockscreenNotificationsEnabled,
+            hardChannelLockscreenVisibility: diag.hardChannelLockscreenVisibility,
+            alarmStreamVolume: `${diag.alarmStreamVolume}/${diag.alarmStreamMaxVolume}`,
+            alarmServicePlaying: diag.alarmServicePlaying,
             ringerMode: diag.ringerMode,
             dndFilter: dndLabel(diag.dndFilter),
             dndPolicyAccess: diag.dndPolicyAccess,
@@ -134,6 +158,8 @@ export function DiagnosticsPanel({ extPrefs }: DiagnosticsPanelProps) {
         scheduleStatus: e.schedule_status,
         lastTriggeredAt: e.last_triggered_at,
         lastResult: e.last_result,
+        lastFsLaunchResult: e.last_fs_launch_result ?? null,
+        lastScreenWoke: Boolean(e.last_screen_woke),
         failureReason: e.failure_reason,
       })),
       recentEvents: (diag?.logs || []).map((l) => ({
@@ -257,16 +283,78 @@ export function DiagnosticsPanel({ extPrefs }: DiagnosticsPanelProps) {
 
             <div className="sm:col-span-2 flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111724] px-3.5 py-2.5">
               <div className="flex items-center gap-2">
+                {diag.canDrawOverlays ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 text-slate-400" />
+                )}
+                <span>
+                  Display Over Other Apps:{' '}
+                  <strong>{diag.canDrawOverlays ? 'Allowed' : 'Optional (Heads-Up Fallback)'}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => openOverlaySettings()}
+                className="text-violet-500 font-semibold"
+              >
+                {diag.canDrawOverlays ? 'Manage' : 'Enable'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111724] px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                {diag.hardChannelImportance >= 4 ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 text-amber-500" />
+                )}
+                <span>
+                  Hard Alarm Channel: <strong>{channelImportanceLabel(diag.hardChannelImportance)}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => openHardChannelSettings()}
+                className="text-violet-500 font-semibold"
+              >
+                Channel
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111724] px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                {diag.lockscreenNotificationsEnabled && diag.hardChannelLockscreenVisibility !== -1 ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 text-amber-500" />
+                )}
+                <span>
+                  Lock Screen:{' '}
+                  <strong>
+                    {lockscreenVisLabel(
+                      diag.hardChannelLockscreenVisibility,
+                      diag.lockscreenNotificationsEnabled,
+                    )}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="sm:col-span-2 flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111724] px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
                 <Volume2 className="h-4 w-4 text-violet-500" />
                 <span>
-                  Sound Mode: <strong className="capitalize">{diag.ringerMode}</strong> • DND:{' '}
-                  <strong>{dndLabel(diag.dndFilter)}</strong>
+                  Alarm Stream Vol: <strong>{diag.alarmStreamVolume}/{diag.alarmStreamMaxVolume}</strong> •{' '}
+                  Ringer: <strong className="capitalize">{diag.ringerMode}</strong> • DND:{' '}
+                  <strong>{dndLabel(diag.dndFilter)}</strong> • Service:{' '}
+                  <strong>{diag.alarmServicePlaying ? 'Active' : 'Idle'}</strong>
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => openDndPolicySettings()}
-                className="text-violet-500 font-semibold"
+                className="text-violet-500 font-semibold shrink-0 ml-2"
               >
                 DND Access
               </button>
@@ -276,8 +364,14 @@ export function DiagnosticsPanel({ extPrefs }: DiagnosticsPanelProps) {
 
         {diag?.supported && !diag.fullScreenIntentGranted && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
-            <strong>Why Hard reminders may appear as heads-up banners:</strong> Android restricts automatic full-screen activity launch on lock screen until{' '}
-            <em>Full-Screen Intent</em> permission is granted above. VitalTrack always plays your selected alarm sound and gives a tap-to-open alarm notification as a fallback.
+            <strong>Full-Screen Lock permission needed:</strong> Android restricts automatic full-screen alarm launch when the phone is asleep until{' '}
+            <em>Full-Screen Intent</em> permission is granted above.
+          </div>
+        )}
+
+        {diag?.supported && diag.fullScreenIntentGranted && !diag.canDrawOverlays && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#111724] p-3 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            <strong>Tip for other open apps:</strong> On Android 15, Hard alarms automatically wake the lock screen and open full-screen in VitalTrack. If another app is open on an unlocked screen, VitalTrack posts a prominent ongoing alarm banner with Complete / Dismiss / Snooze / Open Reminder buttons — or grant optional <em>Display Over Other Apps</em> above if you want immediate popup launch over other apps.
           </div>
         )}
 
@@ -410,6 +504,26 @@ export function DiagnosticsPanel({ extPrefs }: DiagnosticsPanelProps) {
                       {entry.last_result || 'Pending'}
                     </span>
                   </div>
+                  {entry.level === 'hard' && (
+                    <>
+                      <div>
+                        Full-Screen Launch:{' '}
+                        <span className="font-medium text-slate-900 dark:text-slate-200">
+                          {entry.last_fs_launch_result || 'Pending'}
+                        </span>
+                      </div>
+                      <div>
+                        Screen Awakened:{' '}
+                        <span className="font-medium text-slate-900 dark:text-slate-200">
+                          {entry.last_triggered_at
+                            ? entry.last_screen_woke
+                              ? 'Yes'
+                              : 'No (Already On / N/A)'
+                            : 'N/A'}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {entry.failure_reason && (

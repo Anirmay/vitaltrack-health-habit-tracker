@@ -8,6 +8,7 @@ import {
   Dumbbell,
   ArrowRight,
   Check,
+  X,
   Bell,
   CalendarCheck2,
   Ban,
@@ -28,6 +29,11 @@ import { useToast } from '../context/ToastContext';
 import { apiRequest } from '../utils/api';
 import { getLocalDashboardData, toggleRecordLocal, setNoExerciseLocal } from '../utils/localDb';
 import { loadOfflineReadCache, saveOfflineReadCache } from '../utils/offlineQueue';
+import {
+  getNextTaskCellState,
+  getTaskCellState,
+  taskStateToFlags,
+} from '../utils/taskState';
 import { formatTimeString } from '../utils/date';
 import { Card } from '../components/ui/Card';
 import { ProgressRing } from '../components/ui/ProgressRing';
@@ -76,8 +82,9 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const loadDashboard = useCallback(async () => {
+    let localDash: DashboardData | null = null;
     if (user) {
-      const localDash = await getLocalDashboardData(user.id, user.timezone);
+      localDash = await getLocalDashboardData(user.id, user.timezone);
       if (
         localDash.categories.meal.startDate ||
         localDash.categories.protein.startDate ||
@@ -96,6 +103,19 @@ export function DashboardPage() {
     }
     try {
       const res = await apiRequest<DashboardData>('/api/dashboard');
+      if (localDash) {
+        for (const cat of ['meal', 'protein', 'exercise'] as const) {
+          const localCols = localDash.categories[cat]?.activeColumns || [];
+          res.categories[cat].activeColumns = res.categories[cat].activeColumns.map((col) => {
+            if (typeof col.dismissedToday === 'boolean') return col;
+            const localCol = localCols.find((lc) => lc.id === col.id);
+            return {
+              ...col,
+              dismissedToday: !col.completedToday ? Boolean(localCol?.dismissedToday) : false,
+            };
+          });
+        }
+      }
       setData(res);
       if (user) saveOfflineReadCache(user.id, 'dashboard', res);
     } catch {
@@ -118,15 +138,45 @@ export function DashboardPage() {
   const handleQuickToggle = async (
     category: CategoryType,
     columnId: string,
-    nextCompleted: boolean,
+    currentCompleted: boolean,
+    currentDismissed = false,
   ) => {
     if (!data) return;
+    const { completed: nextCompleted, dismissed: nextDismissed } = taskStateToFlags(
+      getNextTaskCellState(category, getTaskCellState(currentCompleted, currentDismissed)),
+    );
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
     if (user) {
-      await toggleRecordLocal(user.id, category, columnId, data.localToday, nextCompleted, false, isOffline);
+      await toggleRecordLocal(
+        user.id,
+        category,
+        columnId,
+        data.localToday,
+        nextCompleted,
+        nextDismissed,
+        isOffline,
+      );
+      const localDash = await getLocalDashboardData(user.id, user.timezone);
+      if (
+        localDash.categories.meal.startDate ||
+        localDash.categories.protein.startDate ||
+        localDash.categories.exercise.startDate
+      ) {
+        setData(localDash);
+      }
     }
     if (isOffline) {
       showToast('Saved offline — will sync automatically.', 'info');
+      window.dispatchEvent(
+        new CustomEvent('vitaltrack:reminders-dirty', {
+          detail: {
+            columnId,
+            recordDate: data.localToday,
+            completed: nextCompleted,
+            dismissed: nextDismissed,
+          },
+        }),
+      );
       await loadDashboard();
       return;
     }
@@ -139,19 +189,43 @@ export function DashboardPage() {
             columnId,
             recordDate: data.localToday,
             completed: nextCompleted,
+            dismissed: nextDismissed,
           }),
         },
       );
       window.dispatchEvent(
         new CustomEvent('vitaltrack:reminders-dirty', {
-          detail: { columnId, recordDate: data.localToday, completed: nextCompleted },
+          detail: {
+            columnId,
+            recordDate: data.localToday,
+            completed: nextCompleted,
+            dismissed: nextDismissed,
+          },
         }),
       );
       await loadDashboard();
     } catch {
       if (user) {
-        await toggleRecordLocal(user.id, category, columnId, data.localToday, nextCompleted, false, true);
+        await toggleRecordLocal(
+          user.id,
+          category,
+          columnId,
+          data.localToday,
+          nextCompleted,
+          nextDismissed,
+          true,
+        );
       }
+      window.dispatchEvent(
+        new CustomEvent('vitaltrack:reminders-dirty', {
+          detail: {
+            columnId,
+            recordDate: data.localToday,
+            completed: nextCompleted,
+            dismissed: nextDismissed,
+          },
+        }),
+      );
       showToast('Saved offline — will sync automatically.', 'info');
       await loadDashboard();
     }
@@ -335,37 +409,60 @@ export function DashboardPage() {
                     </div>
                   ) : (
                     <div className="space-y-1.5">
-                      {summary.activeColumns.map((col) => (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() =>
-                            handleQuickToggle(cat, col.id, !col.completedToday)
-                          }
-                          className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium border transition-all ${
-                            col.completedToday
-                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] text-slate-700 dark:text-slate-200 hover:border-violet-500/40'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 truncate">
-                            <span
-                              className="h-2 w-2 rounded-full shrink-0"
-                              style={{ backgroundColor: col.color }}
-                            />
-                            <span className="truncate">{col.name}</span>
-                          </span>
-                          <span
-                            className={`h-5 w-5 rounded-md flex items-center justify-center border ${
-                              col.completedToday
-                                ? 'bg-emerald-500 border-emerald-500 text-white'
-                                : 'border-slate-300 dark:border-slate-600'
+                      {summary.activeColumns.map((col) => {
+                        const isCompleted = col.completedToday;
+                        const isNotCompleted =
+                          !col.completedToday &&
+                          Boolean(col.dismissedToday) &&
+                          (cat === 'meal' || cat === 'protein');
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() =>
+                              handleQuickToggle(
+                                cat,
+                                col.id,
+                                col.completedToday,
+                                Boolean(col.dismissedToday),
+                              )
+                            }
+                            aria-label={`${col.name}: ${
+                              isCompleted ? 'Completed' : isNotCompleted ? 'Not completed' : 'Pending'
+                            }`}
+                            className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium border transition-all ${
+                              isCompleted
+                                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : isNotCompleted
+                                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] text-slate-700 dark:text-slate-200 hover:border-violet-500/40'
                             }`}
                           >
-                            {col.completedToday && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                          </span>
-                        </button>
-                      ))}
+                            <span className="flex items-center gap-2 truncate">
+                              <span
+                                className="h-2 w-2 rounded-full shrink-0"
+                                style={{ backgroundColor: col.color }}
+                              />
+                              <span className="truncate">{col.name}</span>
+                            </span>
+                            <span
+                              className={`h-5 w-5 rounded-md flex items-center justify-center border ${
+                                isCompleted
+                                  ? 'bg-emerald-500 border-emerald-500 text-white'
+                                  : isNotCompleted
+                                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-500'
+                                    : 'border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {isCompleted ? (
+                                <Check className="h-3.5 w-3.5 stroke-[3]" />
+                              ) : isNotCompleted ? (
+                                <X className="h-3.5 w-3.5 stroke-[3]" />
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
 
                       {cat === 'exercise' && (
                         <button

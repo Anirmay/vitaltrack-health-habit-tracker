@@ -243,17 +243,20 @@ export function CategoryTrackerPage({
     columnId: string,
     dateStr: string,
     completed: boolean,
+    dismissed = false,
   ) => {
     if (!data) return;
+    const dismissedFlag = completed ? false : Boolean(dismissed);
     fetchSeqRef.current += 1;
     setData((prev) => {
       if (!prev) return prev;
       const nextRecords = { ...prev.records };
       nextRecords[dateStr] = { ...(nextRecords[dateStr] || {}), [columnId]: completed };
       const nextDismissed = { ...(prev.dismissedRecords || {}) };
-      if (completed && nextDismissed[dateStr]?.[columnId]) {
-        nextDismissed[dateStr] = { ...nextDismissed[dateStr], [columnId]: false };
-      }
+      nextDismissed[dateStr] = {
+        ...(nextDismissed[dateStr] || {}),
+        [columnId]: dismissedFlag,
+      };
       const nextStatuses = { ...prev.dayStatuses };
       if (category === 'exercise' && completed) {
         nextStatuses[dateStr] = { noExercise: false };
@@ -268,14 +271,14 @@ export function CategoryTrackerPage({
 
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
     if (user) {
-      await toggleRecordLocal(user.id, category, columnId, dateStr, completed, false, isOffline);
+      await toggleRecordLocal(user.id, category, columnId, dateStr, completed, dismissedFlag, isOffline);
     }
 
     if (isOffline) {
       showToast('Saved offline — will sync automatically.', 'info');
       window.dispatchEvent(
         new CustomEvent('vitaltrack:reminders-dirty', {
-          detail: { columnId, recordDate: dateStr, completed },
+          detail: { columnId, recordDate: dateStr, completed, dismissed: dismissedFlag },
         }),
       );
       return;
@@ -286,18 +289,28 @@ export function CategoryTrackerPage({
         `/api/tracking/${category}/record`,
         {
           method: 'PUT',
-          body: JSON.stringify({ columnId, recordDate: dateStr, completed, dismissed: false }),
+          body: JSON.stringify({
+            columnId,
+            recordDate: dateStr,
+            completed,
+            dismissed: dismissedFlag,
+          }),
         },
       );
       window.dispatchEvent(
         new CustomEvent('vitaltrack:reminders-dirty', {
-          detail: { columnId, recordDate: dateStr, completed },
+          detail: { columnId, recordDate: dateStr, completed, dismissed: dismissedFlag },
         }),
       );
     } catch {
       if (user) {
-        await toggleRecordLocal(user.id, category, columnId, dateStr, completed, false, true);
+        await toggleRecordLocal(user.id, category, columnId, dateStr, completed, dismissedFlag, true);
       }
+      window.dispatchEvent(
+        new CustomEvent('vitaltrack:reminders-dirty', {
+          detail: { columnId, recordDate: dateStr, completed, dismissed: dismissedFlag },
+        }),
+      );
       showToast('Saved offline — will sync automatically.', 'info');
     }
   };
@@ -356,6 +369,15 @@ export function CategoryTrackerPage({
     notificationLevel: NotificationLevel;
     soundUri: string | null;
     soundName: string | null;
+    playInSilent?: boolean | null;
+    vibrationEnabled?: boolean | null;
+    ringingDurationSec?: number | null;
+    snoozeMinutes?: number | null;
+    wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+    wallpaperValue?: string | null;
+    wallpaperBrightness?: number | null;
+    wallpaperBlur?: number | null;
+    wallpaperOverlay?: number | null;
   }) => {
     const res = await apiRequest<{ column: TrackingColumn }>(
       `/api/tracking/${category}/columns`,
@@ -383,6 +405,14 @@ export function CategoryTrackerPage({
       soundUri: string | null;
       soundName: string | null;
       playInSilent?: boolean | null;
+      vibrationEnabled?: boolean | null;
+      ringingDurationSec?: number | null;
+      snoozeMinutes?: number | null;
+      wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+      wallpaperValue?: string | null;
+      wallpaperBrightness?: number | null;
+      wallpaperBlur?: number | null;
+      wallpaperOverlay?: number | null;
     },
   ) => {
     const existingCol = data?.columns.find((c) => c.id === columnId);

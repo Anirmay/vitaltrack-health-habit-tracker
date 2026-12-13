@@ -15,6 +15,15 @@ export interface TrackingColumnDTO {
   notificationLevel: 'normal' | 'hard';
   soundUri: string | null;
   soundName: string | null;
+  playInSilent?: boolean | null;
+  vibrationEnabled?: boolean | null;
+  ringingDurationSec?: number | null;
+  snoozeMinutes?: number | null;
+  wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+  wallpaperValue?: string | null;
+  wallpaperBrightness?: number | null;
+  wallpaperBlur?: number | null;
+  wallpaperOverlay?: number | null;
   isDefault: boolean;
   isArchived: boolean;
 }
@@ -92,12 +101,24 @@ export async function getMonthData(
     notification_level: 'normal' | 'hard';
     sound_uri: string | null;
     sound_name: string | null;
+    play_in_silent: boolean | null;
+    vibration_enabled: boolean | null;
+    ringing_duration_sec: number | null;
+    snooze_minutes: number | null;
+    wallpaper_type: 'gradient' | 'solid' | 'image' | null;
+    wallpaper_value: string | null;
+    wallpaper_brightness: number | null;
+    wallpaper_blur: number | null;
+    wallpaper_overlay: number | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
     `SELECT DISTINCT tc.id, tc.category, tc.name, tc.color, tc.display_order,
             tc.reminder_time, tc.notification_enabled, tc.notification_level,
-            tc.sound_uri, tc.sound_name, tc.is_default, tc.is_archived, tc.created_at
+            tc.sound_uri, tc.sound_name, tc.play_in_silent,
+            tc.vibration_enabled, tc.ringing_duration_sec, tc.snooze_minutes,
+            tc.wallpaper_type, tc.wallpaper_value, tc.wallpaper_brightness, tc.wallpaper_blur, tc.wallpaper_overlay,
+            tc.is_default, tc.is_archived, tc.created_at
      FROM tracking_columns tc
      LEFT JOIN daily_records dr
        ON dr.column_id = tc.id
@@ -181,6 +202,15 @@ export async function getMonthData(
       notificationLevel: c.notification_level || 'normal',
       soundUri: c.sound_uri ?? null,
       soundName: c.sound_name ?? null,
+      playInSilent: c.play_in_silent ?? null,
+      vibrationEnabled: c.vibration_enabled ?? null,
+      ringingDurationSec: c.ringing_duration_sec ?? null,
+      snoozeMinutes: c.snooze_minutes ?? null,
+      wallpaperType: c.wallpaper_type ?? null,
+      wallpaperValue: c.wallpaper_value ?? null,
+      wallpaperBrightness: c.wallpaper_brightness ?? null,
+      wallpaperBlur: c.wallpaper_blur ?? null,
+      wallpaperOverlay: c.wallpaper_overlay ?? null,
       isDefault: c.is_default,
       isArchived: c.is_archived,
     })),
@@ -370,6 +400,15 @@ export async function createColumn(
     notificationLevel?: 'normal' | 'hard';
     soundUri?: string | null;
     soundName?: string | null;
+    playInSilent?: boolean | null;
+    vibrationEnabled?: boolean | null;
+    ringingDurationSec?: number | null;
+    snoozeMinutes?: number | null;
+    wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+    wallpaperValue?: string | null;
+    wallpaperBrightness?: number | null;
+    wallpaperBlur?: number | null;
+    wallpaperOverlay?: number | null;
   },
 ): Promise<TrackingColumnDTO> {
   const maxOrderRes = await query<{ max_order: number }>(
@@ -393,16 +432,31 @@ export async function createColumn(
     notification_level: 'normal' | 'hard';
     sound_uri: string | null;
     sound_name: string | null;
+    play_in_silent: boolean | null;
+    vibration_enabled: boolean | null;
+    ringing_duration_sec: number | null;
+    snooze_minutes: number | null;
+    wallpaper_type: 'gradient' | 'solid' | 'image' | null;
+    wallpaper_value: string | null;
+    wallpaper_brightness: number | null;
+    wallpaper_blur: number | null;
+    wallpaper_overlay: number | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
     `INSERT INTO tracking_columns (
        user_id, category, name, color, display_order, reminder_time, notification_enabled,
-       notification_level, sound_uri, sound_name, is_default, version
+       notification_level, sound_uri, sound_name, play_in_silent,
+       vibration_enabled, ringing_duration_sec, snooze_minutes,
+       wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
+       is_default, version
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, 1)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, FALSE, 1)
      RETURNING id, category, name, color, display_order, reminder_time, notification_enabled,
-               notification_level, sound_uri, sound_name, is_default, is_archived`,
+               notification_level, sound_uri, sound_name, play_in_silent,
+               vibration_enabled, ringing_duration_sec, snooze_minutes,
+               wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
+               is_default, is_archived`,
     [
       userId,
       category,
@@ -414,6 +468,15 @@ export async function createColumn(
       input.notificationLevel || 'normal',
       input.soundUri ?? null,
       input.soundName ?? null,
+      input.playInSilent ?? null,
+      input.vibrationEnabled ?? null,
+      input.ringingDurationSec ?? null,
+      input.snoozeMinutes ?? null,
+      input.wallpaperType ?? null,
+      input.wallpaperValue ?? null,
+      input.wallpaperBrightness ?? null,
+      input.wallpaperBlur ?? null,
+      input.wallpaperOverlay ?? null,
     ],
   );
 
@@ -429,6 +492,15 @@ export async function createColumn(
     notificationLevel: c.notification_level || 'normal',
     soundUri: c.sound_uri ?? null,
     soundName: c.sound_name ?? null,
+    playInSilent: c.play_in_silent ?? null,
+    vibrationEnabled: c.vibration_enabled ?? null,
+    ringingDurationSec: c.ringing_duration_sec ?? null,
+    snoozeMinutes: c.snooze_minutes ?? null,
+    wallpaperType: c.wallpaper_type ?? null,
+    wallpaperValue: c.wallpaper_value ?? null,
+    wallpaperBrightness: c.wallpaper_brightness ?? null,
+    wallpaperBlur: c.wallpaper_blur ?? null,
+    wallpaperOverlay: c.wallpaper_overlay ?? null,
     isDefault: c.is_default,
     isArchived: c.is_archived,
   };
@@ -446,6 +518,14 @@ export async function updateColumn(
     soundUri?: string | null;
     soundName?: string | null;
     playInSilent?: boolean | null;
+    vibrationEnabled?: boolean | null;
+    ringingDurationSec?: number | null;
+    snoozeMinutes?: number | null;
+    wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+    wallpaperValue?: string | null;
+    wallpaperBrightness?: number | null;
+    wallpaperBlur?: number | null;
+    wallpaperOverlay?: number | null;
     displayOrder?: number;
     isArchived?: boolean;
   },
@@ -463,6 +543,14 @@ export async function updateColumn(
   const hasSoundUriField = input.soundUri !== undefined;
   const hasSoundNameField = input.soundName !== undefined;
   const hasPlayInSilentField = input.playInSilent !== undefined;
+  const hasVibrationField = input.vibrationEnabled !== undefined;
+  const hasRingDurationField = input.ringingDurationSec !== undefined;
+  const hasSnoozeField = input.snoozeMinutes !== undefined;
+  const hasWpTypeField = input.wallpaperType !== undefined;
+  const hasWpValueField = input.wallpaperValue !== undefined;
+  const hasWpBrightField = input.wallpaperBrightness !== undefined;
+  const hasWpBlurField = input.wallpaperBlur !== undefined;
+  const hasWpOverlayField = input.wallpaperOverlay !== undefined;
 
   const updated = await query<{
     id: string;
@@ -476,6 +564,14 @@ export async function updateColumn(
     sound_uri: string | null;
     sound_name: string | null;
     play_in_silent: boolean | null;
+    vibration_enabled: boolean | null;
+    ringing_duration_sec: number | null;
+    snooze_minutes: number | null;
+    wallpaper_type: 'gradient' | 'solid' | 'image' | null;
+    wallpaper_value: string | null;
+    wallpaper_brightness: number | null;
+    wallpaper_blur: number | null;
+    wallpaper_overlay: number | null;
     is_default: boolean;
     is_archived: boolean;
   }>(
@@ -488,6 +584,14 @@ export async function updateColumn(
          sound_uri = CASE WHEN $7::boolean THEN $8 ELSE sound_uri END,
          sound_name = CASE WHEN $9::boolean THEN $10 ELSE sound_name END,
          play_in_silent = CASE WHEN $16::boolean THEN $17 ELSE play_in_silent END,
+         vibration_enabled = CASE WHEN $18::boolean THEN $19 ELSE vibration_enabled END,
+         ringing_duration_sec = CASE WHEN $20::boolean THEN $21 ELSE ringing_duration_sec END,
+         snooze_minutes = CASE WHEN $22::boolean THEN $23 ELSE snooze_minutes END,
+         wallpaper_type = CASE WHEN $24::boolean THEN $25 ELSE wallpaper_type END,
+         wallpaper_value = CASE WHEN $26::boolean THEN $27 ELSE wallpaper_value END,
+         wallpaper_brightness = CASE WHEN $28::boolean THEN $29 ELSE wallpaper_brightness END,
+         wallpaper_blur = CASE WHEN $30::boolean THEN $31 ELSE wallpaper_blur END,
+         wallpaper_overlay = CASE WHEN $32::boolean THEN $33 ELSE wallpaper_overlay END,
          display_order = COALESCE($11, display_order),
          is_archived = COALESCE($12, is_archived),
          archived_at = CASE
@@ -499,7 +603,10 @@ export async function updateColumn(
          version = tracking_columns.version + 1
      WHERE id = $14 AND user_id = $15
      RETURNING id, category, name, color, display_order, reminder_time, notification_enabled,
-               notification_level, sound_uri, sound_name, play_in_silent, is_default, is_archived`,
+               notification_level, sound_uri, sound_name, play_in_silent,
+               vibration_enabled, ringing_duration_sec, snooze_minutes,
+               wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
+               is_default, is_archived`,
     [
       input.name?.trim() ?? null,
       input.color ?? null,
@@ -518,6 +625,22 @@ export async function updateColumn(
       userId,
       hasPlayInSilentField,
       input.playInSilent ?? null,
+      hasVibrationField,
+      input.vibrationEnabled ?? null,
+      hasRingDurationField,
+      input.ringingDurationSec ?? null,
+      hasSnoozeField,
+      input.snoozeMinutes ?? null,
+      hasWpTypeField,
+      input.wallpaperType ?? null,
+      hasWpValueField,
+      input.wallpaperValue ?? null,
+      hasWpBrightField,
+      input.wallpaperBrightness ?? null,
+      hasWpBlurField,
+      input.wallpaperBlur ?? null,
+      hasWpOverlayField,
+      input.wallpaperOverlay ?? null,
     ],
   );
 
@@ -533,6 +656,15 @@ export async function updateColumn(
     notificationLevel: c.notification_level || 'normal',
     soundUri: c.sound_uri ?? null,
     soundName: c.sound_name ?? null,
+    playInSilent: c.play_in_silent ?? null,
+    vibrationEnabled: c.vibration_enabled ?? null,
+    ringingDurationSec: c.ringing_duration_sec ?? null,
+    snoozeMinutes: c.snooze_minutes ?? null,
+    wallpaperType: c.wallpaper_type ?? null,
+    wallpaperValue: c.wallpaper_value ?? null,
+    wallpaperBrightness: c.wallpaper_brightness ?? null,
+    wallpaperBlur: c.wallpaper_blur ?? null,
+    wallpaperOverlay: c.wallpaper_overlay ?? null,
     isDefault: c.is_default,
     isArchived: c.is_archived,
   };

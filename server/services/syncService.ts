@@ -22,6 +22,14 @@ export interface SyncPushPayload {
     soundUri: string | null;
     soundName: string | null;
     playInSilent?: boolean | null;
+    vibrationEnabled?: boolean | null;
+    ringingDurationSec?: number | null;
+    snoozeMinutes?: number | null;
+    wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+    wallpaperValue?: string | null;
+    wallpaperBrightness?: number | null;
+    wallpaperBlur?: number | null;
+    wallpaperOverlay?: number | null;
     isDefault: boolean;
     isArchived: boolean;
     isDeleted: boolean;
@@ -112,8 +120,10 @@ export async function pullFullUserSnapshot(userId: string) {
   const columns = (
     await query(
       `SELECT id, category, name, color, display_order, reminder_time, notification_enabled,
-              notification_level, sound_uri, sound_name, play_in_silent, is_default, is_archived, is_deleted,
-              updated_at, version
+              notification_level, sound_uri, sound_name, play_in_silent,
+              vibration_enabled, ringing_duration_sec, snooze_minutes,
+              wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
+              is_default, is_archived, is_deleted, updated_at, version
        FROM tracking_columns
        WHERE user_id = $1
        ORDER BY category, display_order ASC, created_at ASC`,
@@ -131,6 +141,14 @@ export async function pullFullUserSnapshot(userId: string) {
     soundUri: c.sound_uri || null,
     soundName: c.sound_name || null,
     playInSilent: c.play_in_silent ?? null,
+    vibrationEnabled: c.vibration_enabled ?? null,
+    ringingDurationSec: c.ringing_duration_sec ?? null,
+    snoozeMinutes: c.snooze_minutes ?? null,
+    wallpaperType: c.wallpaper_type ?? null,
+    wallpaperValue: c.wallpaper_value ?? null,
+    wallpaperBrightness: c.wallpaper_brightness ?? null,
+    wallpaperBlur: c.wallpaper_blur ?? null,
+    wallpaperOverlay: c.wallpaper_overlay ?? null,
     isDefault: c.is_default,
     isArchived: c.is_archived,
     isDeleted: Boolean(c.is_deleted),
@@ -385,9 +403,11 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
           `INSERT INTO tracking_columns (
              id, user_id, category, name, color, display_order, reminder_time,
              notification_enabled, notification_level, sound_uri, sound_name, play_in_silent,
+             vibration_enabled, ringing_duration_sec, snooze_minutes,
+             wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
              is_default, is_archived, is_deleted, updated_at, version
            )
-           VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::timestamptz, $17)
+           VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $18, $19, $20, $21, $22, $23, $24, $25, $13, $14, $15, $16::timestamptz, $17)
            ON CONFLICT (id) DO UPDATE
              SET name = EXCLUDED.name,
                  color = EXCLUDED.color,
@@ -398,6 +418,14 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
                  sound_uri = EXCLUDED.sound_uri,
                  sound_name = EXCLUDED.sound_name,
                  play_in_silent = EXCLUDED.play_in_silent,
+                 vibration_enabled = EXCLUDED.vibration_enabled,
+                 ringing_duration_sec = EXCLUDED.ringing_duration_sec,
+                 snooze_minutes = EXCLUDED.snooze_minutes,
+                 wallpaper_type = EXCLUDED.wallpaper_type,
+                 wallpaper_value = EXCLUDED.wallpaper_value,
+                 wallpaper_brightness = EXCLUDED.wallpaper_brightness,
+                 wallpaper_blur = EXCLUDED.wallpaper_blur,
+                 wallpaper_overlay = EXCLUDED.wallpaper_overlay,
                  is_archived = EXCLUDED.is_archived,
                  is_deleted = EXCLUDED.is_deleted,
                  updated_at = EXCLUDED.updated_at,
@@ -422,6 +450,14 @@ export async function pushAndMergeUserSnapshot(userId: string, payload: SyncPush
             col.isDeleted,
             col.updatedAt || new Date().toISOString(),
             col.version || 1,
+            col.vibrationEnabled ?? null,
+            col.ringingDurationSec ?? null,
+            col.snoozeMinutes ?? null,
+            col.wallpaperType ?? null,
+            col.wallpaperValue ?? null,
+            col.wallpaperBrightness ?? null,
+            col.wallpaperBlur ?? null,
+            col.wallpaperOverlay ?? null,
           ],
         );
         appliedCount += res.rowCount || 0;

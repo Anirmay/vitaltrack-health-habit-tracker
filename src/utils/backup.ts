@@ -85,7 +85,7 @@ export async function encryptBackupSnapshot(
     format: 'vitaltrack-backup',
     schemaVersion: 2,
     exportedAt: new Date().toISOString(),
-    appVersion: '2.0.2',
+    appVersion: '2.0.4',
     encrypted: true,
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
@@ -163,7 +163,7 @@ export async function exportCompleteBackup(
       format: 'vitaltrack-backup',
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      appVersion: '2.0.2',
+      appVersion: '2.0.4',
       encrypted: false,
       snapshot,
     };
@@ -194,9 +194,14 @@ export async function exportCompleteBackup(
     ]) {
       if (s && s.startsWith('file://')) mediaUris.set(s, 'sound');
     }
-    for (const r of snapshot.reminders) {
+      for (const r of snapshot.reminders) {
       if (r.wallpaperType === 'image' && r.wallpaperValue?.startsWith('file://')) {
         mediaUris.set(r.wallpaperValue, 'wallpaper');
+      }
+    }
+    for (const c of snapshot.columns) {
+      if (c.wallpaperType === 'image' && c.wallpaperValue?.startsWith('file://')) {
+        mediaUris.set(c.wallpaperValue, 'wallpaper');
       }
     }
 
@@ -217,7 +222,7 @@ export async function exportCompleteBackup(
     format: 'vitaltrack-backup',
     schemaVersion: 2,
     exportedAt: new Date().toISOString(),
-    appVersion: '2.0.2',
+    appVersion: '2.0.4',
     encrypted: false,
     snapshot,
     mediaManifest: manifest,
@@ -290,12 +295,13 @@ export async function exportCategoryData(
     return { fileName };
   }
 
-  const header = 'category,recordDate,columnName,completed,dismissed,completedAt';
+  const header = 'category,recordDate,columnName,status,completed,dismissed,completedAt';
   const rows = recs.map((r) =>
     [
       r.category,
       r.recordDate,
       colNameMap.get(r.columnId) || r.columnId,
+      r.completed ? 'completed' : r.dismissed ? 'not_completed' : 'pending',
       r.completed,
       r.dismissed,
       r.completedAt || '',

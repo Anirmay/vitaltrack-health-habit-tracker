@@ -1277,14 +1277,11 @@ export function SettingsPage() {
           )}
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111724] p-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-            <div className="font-bold text-slate-900 dark:text-white">What’s New in v2.0.2</div>
+            <div className="font-bold text-slate-900 dark:text-white">What’s New in v2.0.4</div>
             <ul className="list-disc pl-4 space-y-1">
-              <li>Separated Normal Notification sounds from Hard Alarm sounds.</li>
-              <li>Added "Play sound in silent or vibrate mode" toggles per level & reminder.</li>
-              <li>Fixed scheduled Hard & recurring reminders, same-minute firing, and exact alarms.</li>
-              <li>Added interactive multi-date "Select Dates from Calendar" repeat option.</li>
-              <li>Added custom gallery wallpaper & scrim editor per individual reminder.</li>
-              <li>Added native Android Back navigation, scroll memory, and Reminder Diagnostics.</li>
+              <li>Three-state checkboxes in Meal Check & Daily Protein Check cycling indefinitely: Empty → Green ✓ (Completed) → Red ✗ (Not completed) → Empty. Daily Exercise retains its existing 2-state checkbox and rest-day toggle.</li>
+              <li>Consistent three-state support across Table View, Calendar View, Day Detail popup, Dashboard quick actions, local SQLite, cloud sync, and JSON/CSV/ZIP backups.</li>
+              <li>Dedicated AlarmPlaybackService foreground service keeps Hard reminder sound & vibration continuous across wake, unlock, and app switching, with expanded Column Daily Reminder settings.</li>
             </ul>
           </div>
         </Card>

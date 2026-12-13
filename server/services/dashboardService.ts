@@ -10,6 +10,7 @@ export interface DashboardCategorySummary {
     name: string;
     color: string;
     completedToday: boolean;
+    dismissedToday: boolean;
     reminderTime: string | null;
     notificationEnabled: boolean;
   }[];
@@ -112,12 +113,13 @@ export async function getDashboardData(
     column_id: string;
     record_date: string;
     completed: boolean;
+    dismissed: boolean;
   }>(
-    `SELECT dr.category, dr.column_id, dr.record_date, dr.completed
+    `SELECT dr.category, dr.column_id, dr.record_date, dr.completed, COALESCE(dr.dismissed, FALSE) AS dismissed
      FROM daily_records dr
      JOIN tracking_columns tc ON tc.id = dr.column_id
      WHERE dr.user_id = $1
-       AND dr.completed = TRUE
+       AND (dr.completed = TRUE OR (dr.dismissed = TRUE AND dr.record_date = $2::date))
        AND tc.is_archived = FALSE
        AND dr.record_date <= GREATEST($2::date, $3::date)`,
     [userId, localToday, monthEnd],
@@ -140,17 +142,26 @@ export async function getDashboardData(
     protein: {},
     exercise: {},
   };
+  const dismissedTodayMap: Record<CategoryType, Set<string>> = {
+    meal: new Set<string>(),
+    protein: new Set<string>(),
+    exercise: new Set<string>(),
+  };
   const anyCompletedDates = new Set<string>();
 
   for (const r of recRes.rows) {
-    if (!completedMap[r.category][r.record_date]) {
-      completedMap[r.category][r.record_date] = new Set<string>();
-    }
-    completedMap[r.category][r.record_date].add(r.column_id);
+    if (r.completed) {
+      if (!completedMap[r.category][r.record_date]) {
+        completedMap[r.category][r.record_date] = new Set<string>();
+      }
+      completedMap[r.category][r.record_date].add(r.column_id);
 
-    const catStart = startDates[r.category];
-    if (catStart && r.record_date >= catStart && r.record_date <= localToday) {
-      anyCompletedDates.add(r.record_date);
+      const catStart = startDates[r.category];
+      if (catStart && r.record_date >= catStart && r.record_date <= localToday) {
+        anyCompletedDates.add(r.record_date);
+      }
+    } else if (r.dismissed && r.record_date === localToday) {
+      dismissedTodayMap[r.category].add(r.column_id);
     }
   }
 
@@ -208,6 +219,7 @@ export async function getDashboardData(
         name: c.name,
         color: c.color,
         completedToday: todaySet.has(c.id),
+        dismissedToday: !todaySet.has(c.id) && dismissedTodayMap[category].has(c.id),
         reminderTime: c.reminder_time,
         notificationEnabled: c.notification_enabled,
       })),

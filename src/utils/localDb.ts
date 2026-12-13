@@ -552,6 +552,14 @@ export async function listAllColumnsLocal(userId: string): Promise<TrackingColum
       soundUri: (c.sound_uri as string) || null,
       soundName: (c.sound_name as string) || null,
       playInSilent: c.play_in_silent == null ? null : Number(c.play_in_silent) === 1,
+      vibrationEnabled: c.vibration_enabled == null ? null : Number(c.vibration_enabled) === 1,
+      ringingDurationSec: c.ringing_duration_sec == null ? null : Number(c.ringing_duration_sec),
+      snoozeMinutes: c.snooze_minutes == null ? null : Number(c.snooze_minutes),
+      wallpaperType: (c.wallpaper_type as 'gradient' | 'solid' | 'image') || null,
+      wallpaperValue: (c.wallpaper_value as string) || null,
+      wallpaperBrightness: c.wallpaper_brightness == null ? null : Number(c.wallpaper_brightness),
+      wallpaperBlur: c.wallpaper_blur == null ? null : Number(c.wallpaper_blur),
+      wallpaperOverlay: c.wallpaper_overlay == null ? null : Number(c.wallpaper_overlay),
       isDefault: Number(c.is_default || 0) === 1,
       isArchived: Number(c.is_archived || 0) === 1,
       isDeleted: false,
@@ -652,6 +660,14 @@ export async function upsertColumnLocal(
     soundUri: col.soundUri ?? null,
     soundName: col.soundName ?? null,
     playInSilent: col.playInSilent ?? null,
+    vibrationEnabled: col.vibrationEnabled ?? null,
+    ringingDurationSec: col.ringingDurationSec ?? null,
+    snoozeMinutes: col.snoozeMinutes ?? null,
+    wallpaperType: col.wallpaperType ?? null,
+    wallpaperValue: col.wallpaperValue ?? null,
+    wallpaperBrightness: col.wallpaperBrightness ?? null,
+    wallpaperBlur: col.wallpaperBlur ?? null,
+    wallpaperOverlay: col.wallpaperOverlay ?? null,
     isDeleted: Boolean(col.isDeleted),
     version: (col.version || 0) + 1,
     updatedAt: now,
@@ -662,8 +678,10 @@ export async function upsertColumnLocal(
       sql: `INSERT OR REPLACE INTO tracking_columns (
               id, user_id, category, name, color, display_order, reminder_time,
               notification_enabled, notification_level, sound_uri, sound_name, play_in_silent,
+              vibration_enabled, ringing_duration_sec, snooze_minutes,
+              wallpaper_type, wallpaper_value, wallpaper_brightness, wallpaper_blur, wallpaper_overlay,
               is_default, is_archived, is_deleted, version, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM tracking_columns WHERE id = ?), ?), ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM tracking_columns WHERE id = ?), ?), ?)`,
       params: [
         next.id,
         userId,
@@ -677,6 +695,14 @@ export async function upsertColumnLocal(
         next.soundUri,
         next.soundName,
         next.playInSilent == null ? null : next.playInSilent ? 1 : 0,
+        next.vibrationEnabled == null ? null : next.vibrationEnabled ? 1 : 0,
+        next.ringingDurationSec ?? null,
+        next.snoozeMinutes ?? null,
+        next.wallpaperType ?? null,
+        next.wallpaperValue ?? null,
+        next.wallpaperBrightness ?? null,
+        next.wallpaperBlur ?? null,
+        next.wallpaperOverlay ?? null,
         next.isDefault ? 1 : 0,
         next.isArchived ? 1 : 0,
         next.isDeleted ? 1 : 0,
@@ -1012,6 +1038,8 @@ export async function getLocalDashboardData(
         name: c.name,
         color: c.color,
         completedToday: Boolean(todayRec[c.id]),
+        dismissedToday:
+          !todayRec[c.id] && Boolean(md.dismissedRecords?.[snap.dateStr]?.[c.id]),
         reminderTime: c.reminderTime,
         notificationEnabled: c.notificationEnabled,
       })),
@@ -1441,7 +1469,26 @@ export async function applySnapshotToLocal(
     await upsertColumnLocal(userId, col, false);
   }
 
+  const pendingRecordKeys = new Set<string>();
+  if (mode === 'merge') {
+    if (isNativeCapacitor()) {
+      const qRows = await VitalTrackDb.querySql<{ entity_id: string }>({
+        sql: `SELECT entity_id FROM sync_queue WHERE user_id = ? AND entity_type = 'record'`,
+        params: [userId],
+      });
+      for (const q of qRows.rows) pendingRecordKeys.add(String(q.entity_id));
+    } else {
+      const bucket = await loadWebBucket(userId);
+      for (const q of bucket?.syncQueue || []) {
+        if (q.entityType === 'record') pendingRecordKeys.add(q.entityId);
+      }
+    }
+  }
+
   for (const rec of snapshot.records || []) {
+    if (mode === 'merge' && pendingRecordKeys.has(`${rec.columnId}:${rec.recordDate}`)) {
+      continue;
+    }
     await toggleRecordLocal(
       userId,
       rec.category,

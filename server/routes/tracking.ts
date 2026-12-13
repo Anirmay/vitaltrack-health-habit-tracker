@@ -124,6 +124,15 @@ trackingRouter.post('/:category/columns', async (req, res, next) => {
         notificationLevel: z.enum(['normal', 'hard']).optional(),
         soundUri: z.string().max(500).nullable().optional(),
         soundName: z.string().max(120).nullable().optional(),
+        playInSilent: z.boolean().nullable().optional(),
+        vibrationEnabled: z.boolean().nullable().optional(),
+        ringingDurationSec: z.number().int().min(5).max(600).nullable().optional(),
+        snoozeMinutes: z.number().int().min(1).max(120).nullable().optional(),
+        wallpaperType: z.enum(['gradient', 'solid', 'image']).nullable().optional(),
+        wallpaperValue: z.string().max(1000).nullable().optional(),
+        wallpaperBrightness: z.number().int().min(10).max(180).nullable().optional(),
+        wallpaperBlur: z.number().int().min(0).max(50).nullable().optional(),
+        wallpaperOverlay: z.number().int().min(0).max(90).nullable().optional(),
       })
       .parse(req.body);
 
@@ -151,6 +160,14 @@ trackingRouter.patch('/columns/:columnId', async (req, res, next) => {
         soundUri: z.string().max(500).nullable().optional(),
         soundName: z.string().max(120).nullable().optional(),
         playInSilent: z.boolean().nullable().optional(),
+        vibrationEnabled: z.boolean().nullable().optional(),
+        ringingDurationSec: z.number().int().min(5).max(600).nullable().optional(),
+        snoozeMinutes: z.number().int().min(1).max(120).nullable().optional(),
+        wallpaperType: z.enum(['gradient', 'solid', 'image']).nullable().optional(),
+        wallpaperValue: z.string().max(1000).nullable().optional(),
+        wallpaperBrightness: z.number().int().min(10).max(180).nullable().optional(),
+        wallpaperBlur: z.number().int().min(0).max(50).nullable().optional(),
+        wallpaperOverlay: z.number().int().min(0).max(90).nullable().optional(),
         displayOrder: z.number().int().min(0).optional(),
         isArchived: z.boolean().optional(),
       })

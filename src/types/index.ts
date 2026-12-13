@@ -103,6 +103,14 @@ export interface TrackingColumn {
   soundUri?: string | null;
   soundName?: string | null;
   playInSilent?: boolean | null;
+  vibrationEnabled?: boolean | null;
+  ringingDurationSec?: number | null;
+  snoozeMinutes?: number | null;
+  wallpaperType?: 'gradient' | 'solid' | 'image' | null;
+  wallpaperValue?: string | null;
+  wallpaperBrightness?: number | null;
+  wallpaperBlur?: number | null;
+  wallpaperOverlay?: number | null;
   isDefault: boolean;
   isArchived: boolean;
   isDeleted?: boolean;
@@ -142,6 +150,7 @@ export interface DashboardCategorySummary {
     name: string;
     color: string;
     completedToday: boolean;
+    dismissedToday?: boolean;
     reminderTime: string | null;
     notificationEnabled: boolean;
   }[];

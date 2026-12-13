@@ -68,12 +68,23 @@ export interface SoundPickerPluginInterface {
     notificationsEnabled: boolean;
     exactAlarmGranted: boolean;
     fullScreenIntentGranted: boolean;
+    canDrawOverlays?: boolean;
     ringerMode?: 'normal' | 'vibrate' | 'silent';
     dndFilter?: number;
     dndPolicyAccess?: boolean;
+    hardChannelId?: string;
+    hardChannelImportance?: number;
+    hardChannelLockscreenVisibility?: number;
+    hardChannelSound?: string;
+    lockscreenNotificationsEnabled?: boolean;
+    alarmStreamVolume?: number;
+    alarmStreamMaxVolume?: number;
+    alarmServicePlaying?: boolean;
   }>;
   openFullScreenIntentSettings(): Promise<void>;
   openDndSettings(): Promise<void>;
+  openOverlaySettings(): Promise<void>;
+  openHardChannelSettings(): Promise<void>;
 }
 
 export interface WallpaperPluginInterface {
@@ -120,6 +131,8 @@ export interface AlarmDiagnosticEntry {
   schedule_status: string;
   last_triggered_at: string | null;
   last_result: string | null;
+  last_fs_launch_result?: string | null;
+  last_screen_woke?: number | boolean | null;
   failure_reason: string | null;
   updated_at: string;
 }
@@ -141,7 +154,10 @@ export interface VitalTrackAlarmBridgeInterface {
     title?: string;
     description?: string;
     soundUri?: string;
+    vibrationEnabled?: boolean;
     playInSilent?: boolean;
+    ringingDurationSec?: number;
+    snoozeMinutes?: number;
     wallpaperType?: string;
     wallpaperValue?: string;
     wallpaperBrightness?: number;
@@ -153,6 +169,7 @@ export interface VitalTrackAlarmBridgeInterface {
     logs: AlarmDiagnosticLogRow[];
     androidSdk: number;
     deviceModel: string;
+    alarmServicePlaying?: boolean;
   }>;
   showNativeToast(opts: { message: string }): Promise<void>;
   exitApp(): Promise<void>;

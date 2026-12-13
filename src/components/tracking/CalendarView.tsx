@@ -149,7 +149,11 @@ export function CalendarView({
                 {dismissedCols.length > 0 && !showNoExerciseBadge && (
                   <div className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-rose-500/12 text-rose-500">
                     <X className="h-2.5 w-2.5 shrink-0" />
-                    <span className="truncate">{dismissedCols.length} dismissed</span>
+                    <span className="truncate">
+                      {completedCols.length === 0 && dismissedCols.length === 1
+                        ? dismissedCols[0].name
+                        : `${dismissedCols.length} not completed`}
+                    </span>
                   </div>
                 )}
               </div>

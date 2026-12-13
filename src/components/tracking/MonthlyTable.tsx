@@ -14,6 +14,11 @@ import {
   getWeekdayShort,
   isRowStrikethroughEligible,
 } from '../../utils/date';
+import {
+  getNextTaskCellState,
+  getTaskCellState,
+  taskStateToFlags,
+} from '../../utils/taskState';
 import { Button } from '../ui/Button';
 
 interface MonthlyTableProps {
@@ -22,7 +27,7 @@ interface MonthlyTableProps {
   showStrikethrough: boolean;
   dateFormat: string;
   timeFormat: '12h' | '24h';
-  onToggleTask: (columnId: string, dateStr: string, completed: boolean) => void;
+  onToggleTask: (columnId: string, dateStr: string, completed: boolean, dismissed?: boolean) => void;
   onToggleNoExercise: (dateStr: string, noExercise: boolean) => void;
   onOpenColumnSettings: (column: TrackingColumn) => void;
   onOpenAddColumn?: () => void;
@@ -207,13 +212,13 @@ export function MonthlyTable({
                     const checked = Boolean(rowRecords[col.id]);
                     const isDismissed = !checked && Boolean(rowDismissed[col.id]);
                     const cellDisabled = isDisabled || col.isArchived;
+                    const cellState = getTaskCellState(checked, isDismissed);
+                    const nextFlags = taskStateToFlags(getNextTaskCellState(category, cellState));
 
                     // Determine visual state for uncompleted cells
                     let showMissedCross = false;
                     if (!checked && !isDisabled) {
                       if (isDismissed) {
-                        showMissedCross = true;
-                      } else if (category === 'meal' && isPast) {
                         showMissedCross = true;
                       } else if (
                         category === 'exercise' &&
@@ -232,12 +237,14 @@ export function MonthlyTable({
                           <button
                             type="button"
                             disabled={cellDisabled}
-                            onClick={() => onToggleTask(col.id, dateStr, !checked)}
+                            onClick={() =>
+                              onToggleTask(col.id, dateStr, nextFlags.completed, nextFlags.dismissed)
+                            }
                             aria-label={`${col.name} on ${dateStr}: ${
                               checked
                                 ? 'Completed'
                                 : isDismissed
-                                  ? 'Dismissed'
+                                  ? 'Not completed'
                                   : showMissedCross
                                     ? 'Missed'
                                     : 'Pending'
